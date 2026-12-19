@@ -41,7 +41,7 @@ function releasePayload(overrides = {}) {
       { name: 'Pinloom-Portable-1.2.0-x64.exe', browser_download_url: `${ASSET_BASE}Pinloom-Portable-1.2.0-x64.exe`, size: 900 },
       { name: 'Pinloom-1.2.0-mac-x64.dmg', browser_download_url: `${ASSET_BASE}Pinloom-1.2.0-mac-x64.dmg`, size: 800 },
       { name: 'Pinloom-1.2.0-mac-arm64.dmg', browser_download_url: `${ASSET_BASE}Pinloom-1.2.0-mac-arm64.dmg`, size: 700 },
-      { name: 'Pinloom-1.2.0-linux-x64.AppImage', browser_download_url: `${ASSET_BASE}Pinloom-1.2.0-linux-x64.AppImage`, size: 600 },
+      { name: 'Pinloom-1.2.0-linux-x86_64.AppImage', browser_download_url: `${ASSET_BASE}Pinloom-1.2.0-linux-x86_64.AppImage`, size: 600 },
       { name: 'Pinloom-1.2.0-linux-x64.tar.gz', browser_download_url: `${ASSET_BASE}Pinloom-1.2.0-linux-x64.tar.gz`, size: 500 }
     ],
     ...overrides
@@ -167,11 +167,11 @@ test('pickAsset selects the right macOS disk image', () => {
 test('pickAsset selects AppImage or tar.gz on Linux and marks AppImage replacement', () => {
   const assets = parseRelease(releasePayload()).assets;
   const appImage = pickAsset(assets, { platform: 'linux', arch: 'x64', appImage: true });
-  assert.equal(appImage.asset.name, 'Pinloom-1.2.0-linux-x64.AppImage');
+  assert.equal(appImage.asset.name, 'Pinloom-1.2.0-linux-x86_64.AppImage');
   assert.equal(appImage.installKind, 'appimage-replace');
 
   const notAppImage = pickAsset(assets, { platform: 'linux', arch: 'x64', appImage: false });
-  assert.equal(notAppImage.asset.name, 'Pinloom-1.2.0-linux-x64.AppImage');
+  assert.equal(notAppImage.asset.name, 'Pinloom-1.2.0-linux-x86_64.AppImage');
   assert.equal(notAppImage.installKind, 'reveal-file');
 
   const tarOnly = pickAsset(
@@ -181,14 +181,21 @@ test('pickAsset selects AppImage or tar.gz on Linux and marks AppImage replaceme
   assert.equal(tarOnly.asset.name, 'Pinloom-1.2.0-linux-x64.tar.gz');
   assert.equal(tarOnly.installKind, 'reveal-file');
 
+  const legacyName = pickAsset(
+    [{ name: 'Pinloom-1.2.0-linux-x64.AppImage', url: `${ASSET_BASE}Pinloom-1.2.0-linux-x64.AppImage` }],
+    { platform: 'linux', arch: 'x64', appImage: true }
+  );
+  assert.equal(legacyName.asset.name, 'Pinloom-1.2.0-linux-x64.AppImage');
+  assert.equal(legacyName.installKind, 'appimage-replace');
+
   const arm = pickAsset(assets, { platform: 'linux', arch: 'arm64' });
   assert.equal(arm.installKind, 'unsupported');
 });
 
 test('pickAsset ignores assets that are not hosted on this repository', () => {
   const assets = [{
-    name: 'Pinloom-1.2.0-linux-x64.AppImage',
-    url: 'https://evil.example/Pinloom-1.2.0-linux-x64.AppImage',
+    name: 'Pinloom-1.2.0-linux-x86_64.AppImage',
+    url: 'https://evil.example/Pinloom-1.2.0-linux-x86_64.AppImage',
     size: 10,
     digest: null
   }];

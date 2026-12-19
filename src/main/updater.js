@@ -132,10 +132,11 @@ function pickAsset(assets, { platform = process.platform, arch = process.arch, p
     if (arch !== 'x64') {
       reason = `No update file is published for Linux ${arch}. ${pageHint}`;
     } else {
-      asset = pick(/^Pinloom-\d+\.\d+\.\d+-linux-x64\.AppImage$/i);
+      // electron-builder names AppImage files with x86_64 and tar.gz files with x64.
+      asset = pick(/^Pinloom-\d+\.\d+\.\d+-linux-(?:x64|x86_64)\.AppImage$/i);
       if (asset) installKind = appImage ? 'appimage-replace' : 'reveal-file';
       else {
-        asset = pick(/^Pinloom-\d+\.\d+\.\d+-linux-x64\.tar\.gz$/i);
+        asset = pick(/^Pinloom-\d+\.\d+\.\d+-linux-(?:x64|x86_64)\.tar\.gz$/i);
         if (asset) installKind = 'reveal-file';
         else reason = `The release has no Linux x64 download. ${pageHint}`;
       }

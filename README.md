@@ -225,7 +225,9 @@ Built artifacts:
 
 - `Pinloom-Setup-<version>-x64.exe`, `Pinloom-Portable-<version>-x64.exe`
 - `Pinloom-<version>-mac-x64.dmg`, `Pinloom-<version>-mac-arm64.dmg`
-- `Pinloom-<version>-linux-x64.AppImage`, `Pinloom-<version>-linux-x64.tar.gz`
+- `Pinloom-<version>-linux-x86_64.AppImage`, `Pinloom-<version>-linux-x64.tar.gz`
+
+(The Linux AppImage uses electron-builder's `x86_64` architecture suffix and the tar.gz uses `x64`; the updater accepts both.)
 
 ### GitHub Actions
 
