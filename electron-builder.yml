@@ -1,0 +1,76 @@
+appId: com.makerxm800.pinloom
+productName: Pinloom
+copyright: Copyright © 2026 Moustafa Haidar
+
+directories:
+  output: dist
+  buildResources: build
+
+files:
+  - src/**/*
+  - assets/**/*
+  - package.json
+
+asar: true
+npmRebuild: false
+
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+
+nsis:
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Pinloom
+  uninstallDisplayName: Pinloom ${version}
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+
+portable:
+  artifactName: ${productName}-Portable-${version}-${arch}.${ext}
+  requestExecutionLevel: user
+
+mac:
+  icon: build/icon.icns
+  category: public.app-category.productivity
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
+  extendInfo:
+    LSUIElement: true
+    NSHumanReadableCopyright: Copyright © 2026 Moustafa Haidar
+
+dmg:
+  title: Pinloom ${version}
+  artifactName: ${productName}-${version}-mac-${arch}.${ext}
+
+linux:
+  icon: build/icons
+  category: Utility
+  executableName: pinloom
+  synopsis: Screenshot and screen-pin tool
+  description: Pinloom captures a region of the screen, lets you annotate it, and pins images above other windows. Everything stays local.
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: tar.gz
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-linux-${arch}.${ext}

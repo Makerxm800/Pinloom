@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pinloom pin</title>
+  <link rel="stylesheet" href="pin.css">
+</head>
+<body>
+  <div id="pin" class="pin">
+    <img id="pinImage" class="pin-image" alt="Pinned screenshot" draggable="false">
+    <div id="pinColor" class="pin-color" hidden>
+      <span class="pin-color-tag">Colour swatch</span>
+      <span id="pinColorLabel" class="pin-color-label"></span>
+    </div>
+
+    <div id="pinToolbar" class="pin-toolbar" role="toolbar" aria-label="Pin controls">
+      <span class="opacity-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/></svg>
+      </span>
+      <input id="opacityRange" type="range" min="30" max="100" step="5" value="100" aria-label="Content opacity" title="Content opacity">
+      <span id="opacityValue" class="opacity-value">100%</span>
+      <span class="toolbar-sep" aria-hidden="true"></span>
+      <button id="closeBtn" type="button" class="pin-close" aria-label="Close pin" title="Close pin (Esc)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <div class="pin-tip" aria-hidden="true">Drag to move · Scroll to zoom</div>
+
+    <button type="button" class="pin-handle handle-nw" data-direction="nw" aria-label="Resize pin from top left" title="Drag to resize"></button>
+    <button type="button" class="pin-handle handle-ne" data-direction="ne" aria-label="Resize pin from top right" title="Drag to resize"></button>
+    <button type="button" class="pin-handle handle-sw" data-direction="sw" aria-label="Resize pin from bottom left" title="Drag to resize"></button>
+    <button type="button" class="pin-handle handle-se" data-direction="se" aria-label="Resize pin from bottom right" title="Drag to resize"></button>
+
+    <div id="pinError" class="pin-error" hidden>
+      <span id="pinErrorText">Could not load this pin.</span>
+      <button id="pinErrorClose" type="button">Close</button>
+    </div>
+  </div>
+
+  <script src="pin.js"></script>
+</body>
+</html>

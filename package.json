@@ -1,0 +1,39 @@
+{
+  "name": "pinloom",
+  "productName": "Pinloom",
+  "version": "1.0.0",
+  "description": "Pinloom — a fast, private, open-source screenshot and screen-pin tool for Windows, macOS and Linux.",
+  "main": "src/main/main.js",
+  "author": "Moustafa Haidar",
+  "license": "MIT",
+  "private": true,
+  "homepage": "https://github.com/Makerxm800/Pinloom",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Makerxm800/Pinloom.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Makerxm800/Pinloom/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "electron .",
+    "start:history": "electron . --history",
+    "start:settings": "electron . --settings",
+    "test": "node --test",
+    "test:e2e": "node scripts/e2e-smoke.js",
+    "icons": "node scripts/generate-icons.js",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win --x64",
+    "dist:mac": "electron-builder --mac --x64 --arm64",
+    "dist:linux": "electron-builder --linux --x64"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.66.1"
+  }
+}

@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pinloom — Settings</title>
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="icon-keyboard" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M10 10h.01M13 10h.01M16 10h.01M8 14h8"/></symbol>
+    <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5z"/></symbol>
+    <symbol id="icon-box" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/></symbol>
+    <symbol id="icon-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3L12 4z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.2" r=".6" fill="currentColor"/></symbol>
+    <symbol id="icon-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".6" fill="currentColor"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.8-3.1M4 4.5v4h4"/><path d="M4 13a8 8 0 0 0 14.8 3.1M20 19.5v-4h-4"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M8 11l4 4 4-4"/><path d="M5 20h14"/></symbol>
+  </svg>
+
+  <div class="app">
+    <header class="settings-top">
+      <div class="brand">
+        <img class="brand-mark" src="../../assets/icons/icon.png" alt="" width="40" height="40">
+        <div class="brand-copy">
+          <h1>Settings</h1>
+          <p>Pinloom <span id="versionLabel">1.0.0</span> · screenshot and screen-pin tool</p>
+        </div>
+      </div>
+      <span class="pill"><span class="privacy-dot"></span>No telemetry</span>
+    </header>
+
+    <main class="settings-content">
+      <div id="banner" class="banner" role="alert" hidden>
+        <svg class="icon" id="bannerIcon"><use href="#icon-alert"></use></svg>
+        <div class="banner-copy">
+          <strong id="bannerTitle"></strong>
+          <p id="bannerText"></p>
+        </div>
+      </div>
+
+      <section class="panel" aria-labelledby="hotkeyHeading">
+        <div class="panel-head">
+          <div class="panel-icon"><svg class="icon"><use href="#icon-keyboard"></use></svg></div>
+          <div>
+            <h2 id="hotkeyHeading">Global hotkey</h2>
+            <p>Start a region screenshot from any app.</p>
+          </div>
+        </div>
+        <div class="hotkey-row">
+          <input id="hotkeyInput" class="hotkey-display" type="text" readonly value="F1" aria-label="Current screenshot hotkey" title="Click to record a new shortcut">
+          <button id="recordBtn" class="btn btn-primary" type="button">Record shortcut</button>
+          <button id="resetHotkeyBtn" class="btn btn-quiet" type="button">Reset to F1</button>
+        </div>
+        <p id="hotkeyHint" class="hint">Click <strong>Record shortcut</strong>, then press the keys you want. Press Esc to cancel. Use F1–F12 or a combination with Ctrl, Alt, or Cmd. <strong>F2</strong> pastes the clipboard as a pin. If you choose F2 for screenshots, paste stays available from the tray.</p>
+      </section>
+
+      <section class="panel panel-updates" aria-labelledby="updatesHeading">
+        <div class="panel-row">
+          <div class="panel-head">
+            <div class="panel-icon panel-icon-update"><svg class="icon"><use href="#icon-refresh"></use></svg></div>
+            <div>
+              <h2 id="updatesHeading">Updates</h2>
+              <p>Get the newest stable release from GitHub. Pinloom only goes online when you press a button here.</p>
+            </div>
+          </div>
+          <span class="update-version" id="currentVersionPill">v1.0.0</span>
+        </div>
+        <div class="update-body">
+          <p id="updateStatus" class="update-status" role="status" aria-live="polite">Pinloom 1.0.0 is installed.</p>
+          <p id="updateDetail" class="update-detail" hidden></p>
+          <div id="updateProgressWrap" class="update-progress" hidden>
+            <div class="progress-track" id="updateProgressTrack" role="progressbar" aria-label="Update download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="updateProgressBar" class="progress-bar"></div>
+            </div>
+            <span id="updateProgressText" class="progress-text">0%</span>
+          </div>
+          <div class="update-actions">
+            <button id="checkUpdatesBtn" class="btn btn-primary" type="button"><svg class="icon"><use href="#icon-refresh"></use></svg><span>Check for updates</span></button>
+            <button id="downloadUpdateBtn" class="btn btn-primary" type="button" hidden><svg class="icon"><use href="#icon-download"></use></svg><span>Download update</span></button>
+            <button id="installUpdateBtn" class="btn btn-primary" type="button" hidden><svg class="icon"><use href="#icon-box"></use></svg><span>Install update</span></button>
+            <button id="cancelDownloadBtn" class="btn btn-quiet" type="button" hidden>Cancel download</button>
+            <button id="releasePageBtn" class="btn btn-quiet" type="button" hidden>Open release page</button>
+          </div>
+          <p id="updateHint" class="hint" hidden></p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="loginHeading">
+        <div class="panel-row">
+          <div class="panel-head panel-head-plain">
+            <div>
+              <h2 id="loginHeading">Start on login</h2>
+              <p>Open Pinloom hidden in the tray when you sign in.</p>
+            </div>
+          </div>
+          <label class="switch" title="Start on login">
+            <input id="loginToggle" type="checkbox" aria-label="Start on login">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+        <p id="loginHint" class="hint" hidden>Start on login is available in installed builds.</p>
+      </section>
+
+      <section class="panel" aria-labelledby="saveHeading">
+        <div class="panel-head">
+          <div class="panel-icon"><svg class="icon"><use href="#icon-folder"></use></svg></div>
+          <div>
+            <h2 id="saveHeading">Save folder</h2>
+            <p>The <strong>Save</strong> button writes screenshots here by default. Choose PNG, JPG, WebP or GIF in the capture toolbar.</p>
+          </div>
+        </div>
+        <div class="path-row">
+          <code id="savePath" class="path-box"></code>
+          <button id="chooseFolderBtn" class="btn" type="button">Choose folder</button>
+          <button id="resetFolderBtn" class="btn btn-quiet" type="button" title="Use the default save folder">Default</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="portableHeading">
+        <div class="panel-row">
+          <div class="panel-head">
+            <div class="panel-icon"><svg class="icon"><use href="#icon-box"></use></svg></div>
+            <div>
+              <h2 id="portableHeading">Portable mode</h2>
+              <p>Keep settings, history, and saves in a <code>Pinloom-data</code> folder beside the app instead of your user profile.</p>
+            </div>
+          </div>
+          <label class="switch" title="Portable mode">
+            <input id="portableToggle" type="checkbox" aria-label="Portable mode">
+            <span class="switch-track"></span>
+          </label>
+        </div>
+        <div class="path-row path-row-compact">
+          <span class="path-label">Portable data folder</span>
+          <code id="portablePath" class="path-box"></code>
+        </div>
+        <p id="portableHint" class="hint"></p>
+      </section>
+
+      <section class="panel panel-about">
+        <div>
+          <h2>Pinloom <span class="version-chip">v<span id="versionLabel2">1.0.0</span></span></h2>
+          <p>Free and open source under the MIT License. Screenshots, settings, and history stay on this computer. The only network feature is the manual update check above.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="settings-footer">
+      <span>Changes are saved on this computer.</span>
+      <span id="modeFooter">Profile storage</span>
+    </footer>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <script src="settings.js"></script>
+</body>
+</html>

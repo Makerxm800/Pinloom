@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pinloom capture</title>
+  <link rel="stylesheet" href="overlay.css">
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="icon-rect" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/></symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 19 19 5"/><path d="M10 5h9v9"/></symbol>
+    <symbol id="icon-pen" viewBox="0 0 24 24"><path d="M4 20l4.2-1L18.8 8.4a2 2 0 0 0 0-2.8l-.4-.4a2 2 0 0 0-2.8 0L5 15.8 4 20z"/><path d="M13.5 6.5l4 4"/></symbol>
+    <symbol id="icon-text" viewBox="0 0 24 24"><path d="M5 6h14"/><path d="M12 6v13"/><path d="M9 19h6"/></symbol>
+    <symbol id="icon-highlighter" viewBox="0 0 24 24"><path d="M12 3.5l7.2 7.2-6 6H8.1l-3.6-3.6L12 3.5z"/><path d="M8.5 14.2l1.6 4.3h7.4"/><path d="M4.5 21h5"/></symbol>
+    <symbol id="icon-mosaic" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+    <symbol id="icon-blur" viewBox="0 0 24 24"><path d="M4 7.5h16M4 12h16M4 16.5h16" stroke-dasharray="2.5 3.5"/><path d="M7 5.6v13M12 5.6v13M17 5.6v13" opacity=".45"/></symbol>
+    <symbol id="icon-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="icon-save" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M8 11l4 4 4-4"/><path d="M5 20h14"/></symbol>
+    <symbol id="icon-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6z"/><path d="M12 13v7"/></symbol>
+    <symbol id="icon-crop" viewBox="0 0 24 24"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9"/><path d="M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9"/><path d="M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15"/><path d="M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/><rect x="9" y="9" width="6" height="6" rx="1"/></symbol>
+    <symbol id="icon-chev" viewBox="0 0 24 24"><path d="M14.5 6 8.5 12l6 6"/></symbol>
+    <symbol id="icon-snap" viewBox="0 0 24 24"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9"/><path d="M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9"/><path d="M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15"/><path d="M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/><circle cx="12" cy="12" r="2.2"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="M5 12.5 10 17l9-10"/></symbol>
+  </svg>
+
+  <div id="overlay" class="overlay" data-state="loading">
+    <div id="screen" class="screen"></div>
+    <div class="dim"></div>
+    <div id="cutout" class="cutout" hidden>
+      <div id="stage" class="stage" hidden>
+        <canvas id="canvas" aria-label="Screenshot annotation canvas"></canvas>
+      </div>
+    </div>
+
+    <div id="snapBox" class="snap-box" hidden>
+      <span id="snapTag" class="snap-tag">UI element</span>
+    </div>
+
+    <div id="frameNav" class="frame-nav" role="group" aria-label="Earlier snips" hidden>
+      <button id="framePrev" type="button" class="hud-btn" aria-label="Newer frame" title="Newer ([ or PageUp)">
+        <svg class="icon"><use href="#icon-chev"></use></svg>
+      </button>
+      <span id="frameLabel" class="frame-label">Live screen</span>
+      <button id="frameNext" type="button" class="hud-btn hud-btn-next" aria-label="Older frame" title="Earlier snip (] or PageDown)">
+        <svg class="icon"><use href="#icon-chev"></use></svg>
+      </button>
+    </div>
+
+    <div id="hint" class="hint" role="status">
+      <span class="hint-dot"></span>
+      <span id="hintText">Loading screenshot…</span>
+      <span class="hint-extra">
+        <span class="hint-sep"></span>
+        <span><kbd>Esc</kbd> cancel</span>
+      </span>
+    </div>
+
+    <div id="pickHud" class="pick-hud" role="group" aria-label="Colour picker and snapping" hidden>
+      <button id="colorCopyBtn" type="button" class="pick-color" title="Copy colour value (C)">
+        <i id="pickSwatch" class="pick-swatch"></i>
+        <span id="pickValue">—</span>
+      </button>
+      <button id="colorFormatBtn" type="button" class="pick-format" title="Change colour format (Shift+C)">HEX</button>
+      <span class="hud-sep" aria-hidden="true"></span>
+      <button id="snapToggle" type="button" class="pick-toggle is-on" aria-pressed="true" title="Snap to UI elements (S). Hold Alt to bypass.">
+        <svg class="icon"><use href="#icon-snap"></use></svg>
+        <span>Snap</span>
+      </button>
+    </div>
+
+    <div id="loupe" class="loupe" hidden aria-hidden="true">
+      <canvas id="loupeCanvas" width="144" height="112"></canvas>
+      <div class="loupe-bar">
+        <span id="loupeCoords">0, 0</span>
+        <span class="loupe-color"><i id="loupeSwatch"></i><span id="loupeValue">—</span></span>
+      </div>
+    </div>
+
+    <div id="sizeBadge" class="size-badge" hidden></div>
+
+    <div id="refineHud" class="refine-hud" role="group" aria-label="Adjust selected area" hidden>
+      <span class="refine-title">Adjust area</span>
+      <span class="refine-keys"><kbd>Arrows</kbd> move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> edges <kbd>Alt</kbd> shrink <kbd>Shift</kbd> ×10</span>
+      <button id="refineDoneBtn" type="button" class="btn btn-copy refine-done"><svg class="icon"><use href="#icon-check"></use></svg><span>Done</span><kbd>Enter</kbd></button>
+    </div>
+
+    <input id="textInput" class="text-input" type="text" maxlength="240" placeholder="Type a label…" aria-label="Text label" autocomplete="off" spellcheck="false" hidden>
+
+    <div id="toolbar" class="toolbar" role="toolbar" aria-label="Annotation tools" hidden>
+      <div class="group tools" role="group" aria-label="Tools">
+        <button type="button" class="tool" data-tool="rect" aria-pressed="true" aria-label="Rectangle" title="Rectangle (R)"><svg class="icon"><use href="#icon-rect"></use></svg></button>
+        <button type="button" class="tool" data-tool="arrow" aria-pressed="false" aria-label="Arrow" title="Arrow (A)"><svg class="icon"><use href="#icon-arrow"></use></svg></button>
+        <button type="button" class="tool" data-tool="pen" aria-pressed="false" aria-label="Pen" title="Freehand pen (P)"><svg class="icon"><use href="#icon-pen"></use></svg></button>
+        <button type="button" class="tool" data-tool="text" aria-pressed="false" aria-label="Text label" title="Text label (T)"><svg class="icon"><use href="#icon-text"></use></svg></button>
+        <button type="button" class="tool" data-tool="highlighter" aria-pressed="false" aria-label="Highlighter" title="Highlighter (H)"><svg class="icon"><use href="#icon-highlighter"></use></svg></button>
+        <button type="button" class="tool" data-tool="mosaic" aria-pressed="false" aria-label="Mosaic" title="Mosaic block (M)"><svg class="icon"><use href="#icon-mosaic"></use></svg></button>
+        <button type="button" class="tool" data-tool="blur" aria-pressed="false" aria-label="Blur" title="Blur block (B)"><svg class="icon"><use href="#icon-blur"></use></svg></button>
+      </div>
+
+      <span class="divider" aria-hidden="true"></span>
+
+      <div class="group colors" role="group" aria-label="Color">
+        <button type="button" class="swatch swatch-red is-active" data-color="#ff453a" aria-label="Red" aria-pressed="true" title="Red"></button>
+        <button type="button" class="swatch swatch-yellow" data-color="#ffd60a" aria-label="Yellow" aria-pressed="false" title="Yellow"></button>
+        <button type="button" class="swatch swatch-green" data-color="#32d74b" aria-label="Green" aria-pressed="false" title="Green"></button>
+        <button type="button" class="swatch swatch-blue" data-color="#0a84ff" aria-label="Blue" aria-pressed="false" title="Blue"></button>
+        <button type="button" class="swatch swatch-white" data-color="#ffffff" aria-label="White" aria-pressed="false" title="White"></button>
+        <button type="button" class="swatch swatch-black" data-color="#0b0d12" aria-label="Black" aria-pressed="false" title="Black"></button>
+      </div>
+
+      <span class="divider" aria-hidden="true"></span>
+
+      <label class="size-control" title="Stroke, text or block size">
+        <span class="size-caption">Size</span>
+        <input id="sizeRange" type="range" min="1" max="10" step="1" value="3" aria-label="Stroke, text or block size">
+        <output id="sizeValue" class="size-value" for="sizeRange">3</output>
+      </label>
+
+      <span class="divider" aria-hidden="true"></span>
+
+      <div class="group edit-group">
+        <button type="button" id="adjustBtn" class="tool" aria-label="Adjust area" title="Adjust area pixel by pixel (G)" disabled><svg class="icon"><use href="#icon-crop"></use></svg></button>
+        <button type="button" id="undoBtn" class="tool" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg class="icon"><use href="#icon-undo"></use></svg></button>
+      </div>
+
+      <span class="divider" aria-hidden="true"></span>
+
+      <label class="format-control" title="File format used by Save">
+        <span class="format-caption">Save as</span>
+        <select id="formatSelect" aria-label="Save image format">
+          <option value="png">PNG</option>
+          <option value="jpg">JPG</option>
+          <option value="webp">WebP</option>
+          <option value="gif">GIF</option>
+        </select>
+      </label>
+
+      <div class="group actions">
+        <button type="button" id="copyBtn" class="btn btn-copy" title="Copy to clipboard (Enter or Ctrl+C)"><svg class="icon"><use href="#icon-copy"></use></svg><span>Copy</span></button>
+        <button type="button" id="saveBtn" class="btn" title="Save image (Ctrl+S)"><svg class="icon"><use href="#icon-save"></use></svg><span>Save</span></button>
+        <button type="button" id="pinBtn" class="btn btn-pin" title="Pin to screen (Ctrl+P)"><svg class="icon"><use href="#icon-pin"></use></svg><span>Pin</span></button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <script src="../shared/geometry.js"></script>
+  <script src="../shared/color.js"></script>
+  <script src="../shared/gif.js"></script>
+  <script src="../shared/ui-detect.js"></script>
+  <script src="overlay.js"></script>
+</body>
+</html>

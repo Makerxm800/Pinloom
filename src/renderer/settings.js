@@ -1,0 +1,789 @@
+(() => {
+  'use strict';
+
+  const api = window.pinloomUI;
+  const $ = (id) => document.getElementById(id);
+
+  const bannerEl = $('banner');
+  const bannerIcon = $('bannerIcon');
+  const bannerTitle = $('bannerTitle');
+  const bannerText = $('bannerText');
+  const hotkeyInput = $('hotkeyInput');
+  const recordBtn = $('recordBtn');
+  const resetHotkeyBtn = $('resetHotkeyBtn');
+  const hotkeyHint = $('hotkeyHint');
+  const loginToggle = $('loginToggle');
+  const loginHint = $('loginHint');
+  const savePath = $('savePath');
+  const chooseFolderBtn = $('chooseFolderBtn');
+  const resetFolderBtn = $('resetFolderBtn');
+  const portableToggle = $('portableToggle');
+  const portablePath = $('portablePath');
+  const portableHint = $('portableHint');
+  const versionLabel = $('versionLabel');
+  const versionLabel2 = $('versionLabel2');
+  const modeFooter = $('modeFooter');
+  const toastEl = $('toast');
+  const currentVersionPill = $('currentVersionPill');
+  const updateStatus = $('updateStatus');
+  const updateDetail = $('updateDetail');
+  const updateProgressWrap = $('updateProgressWrap');
+  const updateProgressTrack = $('updateProgressTrack');
+  const updateProgressBar = $('updateProgressBar');
+  const updateProgressText = $('updateProgressText');
+  const updateHint = $('updateHint');
+  const checkUpdatesBtn = $('checkUpdatesBtn');
+  const downloadUpdateBtn = $('downloadUpdateBtn');
+  const installUpdateBtn = $('installUpdateBtn');
+  const cancelDownloadBtn = $('cancelDownloadBtn');
+  const releasePageBtn = $('releasePageBtn');
+
+  const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'OS', 'Fn']);
+  const SPECIAL_KEYS = {
+    Space: 'Space',
+    PrintScreen: 'PrintScreen',
+    Insert: 'Insert',
+    Delete: 'Delete',
+    Home: 'Home',
+    End: 'End',
+    PageUp: 'PageUp',
+    PageDown: 'PageDown',
+    ArrowUp: 'Up',
+    ArrowDown: 'Down',
+    ArrowLeft: 'Left',
+    ArrowRight: 'Right',
+    Tab: 'Tab',
+    Enter: 'Enter',
+    NumpadEnter: 'Enter'
+  };
+  const DEFAULT_HOTKEY_HINT = 'Click Record shortcut, then press the keys you want. Press Esc to cancel. Use F1–F12 or a combination with Ctrl, Alt, or Cmd.';
+  const INSTALL_LABELS = {
+    'windows-installer': 'Install update',
+    'portable-relaunch': 'Restart with update',
+    'macos-dmg': 'Open installer',
+    'appimage-replace': 'Install and restart',
+    'reveal-file': 'Show downloaded file'
+  };
+  const INSTALL_HINTS = {
+    'windows-installer': 'Pinloom opens the downloaded installer and closes so it can replace the old version.',
+    'portable-relaunch': 'Pinloom restarts with the downloaded portable app. Move the new file from the updates folder to replace your old exe when it is convenient.',
+    'macos-dmg': 'Pinloom opens the disk image and closes. Drag Pinloom into Applications to replace the old copy, then open it again.',
+    'appimage-replace': 'Pinloom replaces the current AppImage with the new file and restarts.',
+    'reveal-file': 'Pinloom shows the update file in your file manager. Open it or extract it to install the new version.'
+  };
+  const UPDATE_BUTTONS = () => [checkUpdatesBtn, downloadUpdateBtn, installUpdateBtn, cancelDownloadBtn, releasePageBtn];
+
+  let info = null;
+  let recording = false;
+  let switching = false;
+  let busy = false;
+  let toastTimer = null;
+  const update = {
+    phase: 'idle',
+    check: null,
+    downloaded: null,
+    error: null,
+    installError: null,
+    installMessage: null,
+    progress: { percent: 0, received: 0, total: 0 }
+  };
+
+  bindEvents();
+  api.onInfo((nextInfo) => {
+    if (recording || switching || busy) return;
+    if (nextInfo) applyInfo(nextInfo);
+  });
+  init();
+
+  async function init() {
+    try {
+      const nextInfo = await api.getInfo();
+      applyInfo(nextInfo);
+    } catch (error) {
+      console.error(error);
+      showActionError(`Could not load settings: ${error.message}`);
+    }
+  }
+
+  function bindEvents() {
+    recordBtn.addEventListener('click', () => {
+      if (recording) stopRecording(true);
+      else startRecording();
+    });
+    hotkeyInput.addEventListener('click', () => {
+      if (!recording) startRecording();
+    });
+    resetHotkeyBtn.addEventListener('click', () => {
+      if (busy || switching) return;
+      if (recording) stopRecording(false);
+      saveHotkey('F1');
+    });
+    window.addEventListener('keydown', onRecordKeyDown, true);
+
+    loginToggle.addEventListener('change', onLoginToggle);
+    chooseFolderBtn.addEventListener('click', chooseFolder);
+    resetFolderBtn.addEventListener('click', resetFolder);
+    portableToggle.addEventListener('change', onPortableToggle);
+
+    checkUpdatesBtn.addEventListener('click', checkForUpdates);
+    downloadUpdateBtn.addEventListener('click', downloadUpdate);
+    cancelDownloadBtn.addEventListener('click', cancelDownload);
+    installUpdateBtn.addEventListener('click', installUpdate);
+    releasePageBtn.addEventListener('click', openReleasePage);
+    api.onUpdateProgress(onUpdateProgress);
+
+    window.addEventListener('focus', () => {
+      if (recording || switching || busy) return;
+      api.getInfo().then((nextInfo) => { if (nextInfo) applyInfo(nextInfo); }).catch((error) => console.error(error));
+    });
+  }
+
+  function prettyHotkey(accelerator) {
+    if (!accelerator) return '—';
+    const modifier = info && info.platform === 'darwin' ? 'Cmd' : 'Ctrl';
+    return String(accelerator).replace(/CommandOrControl|CmdOrCtrl/g, modifier);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rendering state
+  // ---------------------------------------------------------------------------
+
+  function applyInfo(nextInfo) {
+    info = nextInfo;
+    versionLabel.textContent = info.version;
+    versionLabel2.textContent = info.version;
+
+    if (!recording) {
+      hotkeyInput.value = prettyHotkey(info.settings.hotkey);
+      hotkeyInput.classList.remove('is-recording');
+      hotkeyInput.disabled = false;
+      recordBtn.textContent = 'Record shortcut';
+      recordBtn.disabled = switching;
+      resetHotkeyBtn.disabled = switching || info.settings.hotkey === 'F1';
+    }
+
+    loginToggle.checked = Boolean(info.settings.startOnLogin);
+    loginToggle.disabled = !info.canStartOnLogin || switching;
+    loginHint.hidden = Boolean(info.canStartOnLogin);
+
+    savePath.textContent = info.effectiveSaveFolder;
+    savePath.title = info.effectiveSaveFolder;
+    chooseFolderBtn.disabled = switching;
+    resetFolderBtn.disabled = switching || !info.settings.saveFolder;
+
+    portableToggle.checked = Boolean(info.portable.enabled);
+    portableToggle.disabled = Boolean(info.portable.forced) || switching;
+    portablePath.textContent = info.portable.portableDataDir;
+    portablePath.title = info.portable.portableDataDir;
+
+    if (info.portable.forced) {
+      portableHint.textContent = 'Portable mode is fixed by this build or launch option. It cannot be changed here.';
+    } else if (info.portable.fallbackError) {
+      portableHint.textContent = 'The folder beside the app is not writable, so Pinloom is using the normal profile folder.';
+    } else {
+      portableHint.textContent = 'When on, Pinloom stores data in Pinloom-data beside the app. Changing this option restarts Pinloom.';
+    }
+
+    modeFooter.textContent = info.portable.enabled ? 'Portable mode' : 'Profile storage';
+
+    // A hotkey registration problem and a portable-folder problem stay visible.
+    if (info.hotkey && info.hotkey.error) {
+      setBanner('hotkey', 'Screenshot hotkey is not active', info.hotkey.error, 'error');
+    } else if (info.portable.fallbackError) {
+      setBanner('portable', 'Portable mode is not available', `Pinloom could not write beside the app, so it is using the normal profile folder. ${info.portable.fallbackError}`, 'error');
+    } else if (bannerEl.dataset.source === 'hotkey' || bannerEl.dataset.source === 'portable' || bannerEl.dataset.source === 'action') {
+      hideBanner();
+    }
+
+    currentVersionPill.textContent = `v${info.version}`;
+    renderUpdate();
+  }
+
+  function setBanner(source, title, text, kind = 'error') {
+    bannerEl.hidden = false;
+    bannerEl.dataset.source = source;
+    bannerEl.className = `banner${kind === 'info' ? ' is-info' : kind === 'success' ? ' is-success' : ''}`;
+    bannerTitle.textContent = title;
+    bannerText.textContent = text;
+    const iconId = kind === 'info' ? '#icon-info' : '#icon-alert';
+    const use = bannerIcon.querySelector('use');
+    if (use) use.setAttribute('href', iconId);
+  }
+
+  function hideBanner() {
+    bannerEl.hidden = true;
+    bannerEl.dataset.source = '';
+  }
+
+  function showActionError(message) {
+    setBanner('action', 'That change could not be saved', message || 'Please try again.', 'error');
+    showToast(message || 'That change could not be saved.', 'error');
+  }
+
+  function setHotkeyHint(text, className = '') {
+    hotkeyHint.textContent = text;
+    hotkeyHint.className = `hint${className ? ` ${className}` : ''}`;
+    if (!className) hotkeyHint.innerHTML = DEFAULT_HOTKEY_HINT;
+  }
+
+  function resetHotkeyHint() {
+    hotkeyHint.className = 'hint';
+    hotkeyHint.innerHTML = DEFAULT_HOTKEY_HINT;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Hotkey recorder
+  // ---------------------------------------------------------------------------
+
+  function startRecording() {
+    if (busy || switching || recording) return;
+    recording = true;
+    hotkeyInput.value = 'Press keys…';
+    hotkeyInput.classList.add('is-recording');
+    recordBtn.textContent = 'Cancel';
+    hotkeyHint.className = 'hint';
+    hotkeyHint.textContent = 'Hold Ctrl, Alt, or Cmd with a letter, number, or other key. Function keys such as F1–F12 work alone. Press Esc to cancel.';
+  }
+
+  function stopRecording(restoreValue) {
+    recording = false;
+    hotkeyInput.classList.remove('is-recording');
+    recordBtn.textContent = 'Record shortcut';
+    if (restoreValue && info) hotkeyInput.value = prettyHotkey(info.settings.hotkey);
+    resetHotkeyHint();
+  }
+
+  function acceleratorFromEvent(event) {
+    let key = null;
+    if (/^Key[A-Z]$/.test(event.code)) key = event.code.slice(3);
+    else if (/^Digit[0-9]$/.test(event.code)) key = event.code.slice(5);
+    else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(event.code)) key = event.code;
+    else if (/^Numpad[0-9]$/.test(event.code)) key = `num${event.code.slice(6)}`;
+    else if (SPECIAL_KEYS[event.code]) key = SPECIAL_KEYS[event.code];
+    else return { error: 'unsupported' };
+
+    const primary = event.ctrlKey || event.metaKey;
+    const alt = event.altKey;
+    const shift = event.shiftKey;
+    const standalone = /^F\d+$/.test(key) || key === 'PrintScreen';
+    if (!standalone && !primary && !alt) return { error: 'needs-modifier' };
+
+    const parts = [];
+    if (primary) parts.push('CommandOrControl');
+    if (alt) parts.push('Alt');
+    if (shift) parts.push('Shift');
+    parts.push(key);
+    return { accelerator: parts.join('+') };
+  }
+
+  function onRecordKeyDown(event) {
+    if (!recording) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'Escape') {
+      stopRecording(true);
+      return;
+    }
+    if (MODIFIER_KEYS.has(event.key)) return;
+    const result = acceleratorFromEvent(event);
+    if (result.error === 'unsupported') {
+      hotkeyHint.className = 'hint is-error';
+      hotkeyHint.textContent = 'That key cannot be used here. Use a letter, number, function key (F1–F24), arrow, Tab, Enter, or Space.';
+      return;
+    }
+    if (result.error === 'needs-modifier') {
+      hotkeyHint.className = 'hint is-error';
+      hotkeyHint.textContent = 'Add Ctrl, Alt, or Cmd to that key. Function keys such as F1–F12 work alone.';
+      return;
+    }
+    stopRecording(false);
+    hotkeyInput.value = prettyHotkey(result.accelerator);
+    saveHotkey(result.accelerator);
+  }
+
+  async function saveHotkey(accelerator) {
+    if (busy || switching) return;
+    hideBanner();
+    busy = true;
+    recordBtn.disabled = true;
+    resetHotkeyBtn.disabled = true;
+    hotkeyInput.disabled = true;
+    resetHotkeyHint();
+    try {
+      const result = await api.setHotkey(accelerator);
+      if (result && result.ok) {
+        applyInfo(result.info);
+        hotkeyHint.className = 'hint is-good';
+        hotkeyHint.textContent = `${prettyHotkey(result.info.settings.hotkey)} is now the screenshot hotkey.`;
+        showToast(`Hotkey saved: ${prettyHotkey(result.info.settings.hotkey)}.`, 'success');
+      } else {
+        if (result && result.info) applyInfo(result.info);
+        else if (info) applyInfo(info);
+        hotkeyHint.className = 'hint is-error';
+        hotkeyHint.textContent = (result && result.error) || 'That hotkey could not be registered.';
+        showActionError((result && result.error) || 'That hotkey could not be registered.');
+      }
+    } catch (error) {
+      console.error(error);
+      if (info) applyInfo(info);
+      showActionError(`Could not save the hotkey: ${error.message}`);
+    } finally {
+      busy = false;
+      recordBtn.disabled = false;
+      hotkeyInput.disabled = false;
+      if (info) {
+        resetHotkeyBtn.disabled = switching || info.settings.hotkey === 'F1';
+        if (info.hotkey && info.hotkey.error) {
+          setBanner('hotkey', 'Screenshot hotkey is not active', info.hotkey.error, 'error');
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Start on login
+  // ---------------------------------------------------------------------------
+
+  async function onLoginToggle() {
+    if (!info || busy || switching) return;
+    const wanted = loginToggle.checked;
+    hideBanner();
+    busy = true;
+    loginToggle.disabled = true;
+    try {
+      const result = await api.setStartOnLogin(wanted);
+      if (result && result.ok) {
+        applyInfo(result.info);
+        showToast(wanted ? 'Pinloom will start on login.' : 'Start on login is off.', 'success');
+      } else {
+        loginToggle.checked = !wanted;
+        showActionError((result && result.error) || 'Could not change the start on login setting.');
+      }
+    } catch (error) {
+      console.error(error);
+      loginToggle.checked = !wanted;
+      showActionError(`Could not change the start on login setting: ${error.message}`);
+    } finally {
+      busy = false;
+      if (info) loginToggle.disabled = !info.canStartOnLogin || switching;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Save folder
+  // ---------------------------------------------------------------------------
+
+  async function chooseFolder() {
+    if (busy || switching) return;
+    hideBanner();
+    busy = true;
+    chooseFolderBtn.disabled = true;
+    try {
+      const result = await api.chooseSaveFolder();
+      if (result && result.info) applyInfo(result.info);
+      if (result && result.ok) {
+        showToast('Save folder updated.', 'success');
+      } else if (result && !result.canceled) {
+        showActionError((result && result.error) || 'Could not use that folder.');
+      }
+    } catch (error) {
+      console.error(error);
+      showActionError(`Could not choose a save folder: ${error.message}`);
+    } finally {
+      busy = false;
+      if (info) {
+        chooseFolderBtn.disabled = switching;
+        resetFolderBtn.disabled = switching || !info.settings.saveFolder;
+      }
+    }
+  }
+
+  async function resetFolder() {
+    if (busy || switching) return;
+    hideBanner();
+    busy = true;
+    resetFolderBtn.disabled = true;
+    try {
+      const result = await api.resetSaveFolder();
+      if (result && result.info) applyInfo(result.info);
+      if (result && result.ok) showToast('Using the default save folder.', 'success');
+      else showActionError((result && result.error) || 'Could not reset the save folder.');
+    } catch (error) {
+      console.error(error);
+      showActionError(`Could not reset the save folder: ${error.message}`);
+    } finally {
+      busy = false;
+      if (info) {
+        chooseFolderBtn.disabled = switching;
+        resetFolderBtn.disabled = switching || !info.settings.saveFolder;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Portable mode
+  // ---------------------------------------------------------------------------
+
+  async function onPortableToggle() {
+    if (!info || busy || switching) return;
+    if (info.portable.forced) {
+      portableToggle.checked = info.portable.enabled;
+      return;
+    }
+    const wanted = portableToggle.checked;
+    const message = wanted
+      ? `Turn on portable mode?\n\nPinloom will keep settings, history, and saves in:\n${info.portable.portableDataDir}\n\nPinloom will restart to apply this.`
+      : 'Turn off portable mode?\n\nPinloom will use the normal profile folder and restart. The Pinloom-data folder stays on disk but is no longer used.';
+    if (!window.confirm(message)) {
+      portableToggle.checked = info.portable.enabled;
+      return;
+    }
+
+    hideBanner();
+    switching = true;
+    busy = true;
+    portableToggle.disabled = true;
+    recordBtn.disabled = true;
+    resetHotkeyBtn.disabled = true;
+    hotkeyInput.disabled = true;
+    chooseFolderBtn.disabled = true;
+    resetFolderBtn.disabled = true;
+    loginToggle.disabled = true;
+
+    try {
+      const result = await api.setPortableMode(wanted);
+      if (result && result.ok && result.restarting) {
+        setBanner(
+          'switch',
+          'Restarting Pinloom',
+          wanted
+            ? `Portable mode is on. Pinloom is restarting and will use ${info.portable.portableDataDir}.`
+            : 'Portable mode is off. Pinloom is restarting with the normal profile folder.',
+          'info'
+        );
+        return;
+      }
+      switching = false;
+      busy = false;
+      if (result && result.info) applyInfo(result.info);
+      else if (info) applyInfo(info);
+      if (!result || !result.ok) {
+        showActionError((result && result.error) || 'Could not switch portable mode.');
+      }
+    } catch (error) {
+      console.error(error);
+      switching = false;
+      busy = false;
+      if (info) applyInfo(info);
+      showActionError(`Could not switch portable mode: ${error.message}`);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Stable release updates
+  // ---------------------------------------------------------------------------
+
+  function formatBytes(bytes) {
+    const value = Number(bytes);
+    if (!Number.isFinite(value) || value <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB'];
+    let amount = value;
+    let index = 0;
+    while (amount >= 1024 && index < units.length - 1) {
+      amount /= 1024;
+      index += 1;
+    }
+    const rounded = amount >= 100 || index === 0 ? Math.round(amount) : Math.round(amount * 10) / 10;
+    return `${rounded} ${units[index]}`;
+  }
+
+  function progressPercent() {
+    const percent = update.progress.percent;
+    if (percent === null || percent === undefined || !Number.isFinite(Number(percent))) return null;
+    return Math.max(0, Math.min(100, Math.round(Number(percent))));
+  }
+
+  function renderProgress() {
+    const percent = progressPercent();
+    const indeterminate = percent === null && (update.phase === 'downloading' || update.phase === 'canceling');
+    updateProgressTrack.classList.toggle('is-indeterminate', indeterminate);
+    updateProgressBar.style.width = indeterminate ? '38%' : `${percent || 0}%`;
+    updateProgressText.textContent = percent === null
+      ? (update.progress.received ? formatBytes(update.progress.received) : '…')
+      : `${percent}%`;
+    updateProgressTrack.setAttribute('aria-valuenow', String(percent || 0));
+    updateProgressTrack.setAttribute('aria-valuetext', percent === null ? 'Downloading' : `${percent}% downloaded`);
+  }
+
+  function renderUpdate() {
+    if (!info) return;
+    currentVersionPill.textContent = `v${info.version}`;
+    for (const button of UPDATE_BUTTONS()) button.hidden = true;
+    for (const button of [checkUpdatesBtn, downloadUpdateBtn, installUpdateBtn, releasePageBtn]) button.disabled = false;
+    cancelDownloadBtn.disabled = false;
+    cancelDownloadBtn.textContent = 'Cancel download';
+    updateProgressWrap.hidden = true;
+    updateHint.hidden = true;
+    updateDetail.hidden = true;
+    updateStatus.className = 'update-status';
+
+    const check = update.check;
+    const currentVersion = info.version;
+    let statusText = `Pinloom ${currentVersion} is installed.`;
+    let detailText = '';
+    let hintText = '';
+    const showCheck = (label, primary = true) => {
+      checkUpdatesBtn.hidden = false;
+      checkUpdatesBtn.querySelector('span').textContent = label;
+      checkUpdatesBtn.classList.toggle('btn-primary', primary);
+      checkUpdatesBtn.classList.toggle('btn-quiet', !primary);
+    };
+    const showRelease = (primary = false) => {
+      releasePageBtn.hidden = false;
+      releasePageBtn.classList.toggle('btn-primary', primary);
+      releasePageBtn.classList.toggle('btn-quiet', !primary);
+    };
+
+    switch (update.phase) {
+      case 'checking':
+        statusText = 'Checking GitHub for the latest stable release…';
+        checkUpdatesBtn.hidden = false;
+        checkUpdatesBtn.disabled = true;
+        checkUpdatesBtn.querySelector('span').textContent = 'Checking…';
+        break;
+      case 'no-release':
+        statusText = 'No stable release is published yet.';
+        detailText = `Pinloom ${currentVersion} is installed. When the first stable release is on GitHub, it will appear here.`;
+        hintText = 'Stable releases come from github.com/Makerxm800/Pinloom/releases. Pinloom never downloads pre-releases here.';
+        showCheck('Check again');
+        showRelease(false);
+        break;
+      case 'up-to-date':
+        statusText = `You have the latest stable release (v${check.latestVersion}).`;
+        detailText = `Current version: v${currentVersion}`;
+        hintText = 'Pinloom will offer an update when a newer stable release is published.';
+        showCheck('Check again');
+        showRelease(false);
+        break;
+      case 'available':
+        statusText = `Pinloom ${check.latestVersion} is available.`;
+        if (check.asset) {
+          detailText = `You have v${currentVersion}. The update file for this computer is ${check.asset.name}${check.asset.size ? ` (${formatBytes(check.asset.size)})` : ''}.`;
+          hintText = 'Pinloom downloads only the file for this operating system, over HTTPS from this repository’s GitHub release. It checks the SHA-256 checksum when GitHub publishes one.';
+          downloadUpdateBtn.hidden = false;
+          downloadUpdateBtn.querySelector('span').textContent = 'Download update';
+          showCheck('Check again', false);
+          showRelease(false);
+        } else {
+          detailText = check.unsupportedReason || 'No update file is published for this computer.';
+          hintText = 'Open the stable release page to download a build for this computer manually.';
+          showRelease(true);
+          showCheck('Check again', false);
+        }
+        break;
+      case 'downloading':
+      case 'canceling':
+        statusText = `Downloading Pinloom ${check.latestVersion}…`;
+        detailText = check.asset
+          ? `${check.asset.name}${check.asset.size ? ` · ${formatBytes(check.asset.size)}` : ''}`
+          : '';
+        updateProgressWrap.hidden = false;
+        cancelDownloadBtn.hidden = false;
+        cancelDownloadBtn.disabled = update.phase === 'canceling';
+        cancelDownloadBtn.textContent = update.phase === 'canceling' ? 'Canceling…' : 'Cancel download';
+        renderProgress();
+        break;
+      case 'downloaded': {
+        const downloaded = update.downloaded;
+        statusText = `Pinloom ${downloaded.version} is ready to install.`;
+        detailText = `${downloaded.fileName} was downloaded (${formatBytes(downloaded.size)}). ${downloaded.verified ? 'The SHA-256 checksum matches the one published on GitHub.' : 'GitHub did not publish a checksum for this file.'}`;
+        hintText = INSTALL_HINTS[downloaded.installKind] || INSTALL_HINTS['reveal-file'];
+        installUpdateBtn.hidden = false;
+        installUpdateBtn.querySelector('span').textContent = INSTALL_LABELS[downloaded.installKind] || 'Install update';
+        if (update.installError) {
+          updateStatus.className = 'update-status is-error';
+          detailText = update.installError;
+        }
+        if (update.installMessage) hintText = update.installMessage;
+        break;
+      }
+      case 'installing':
+        statusText = 'Starting the update…';
+        detailText = update.installMessage || '';
+        updateStatus.className = 'update-status is-good';
+        break;
+      case 'check-error':
+        statusText = 'Update check failed.';
+        detailText = update.error || 'Please try again.';
+        updateStatus.className = 'update-status is-error';
+        hintText = 'Nothing was downloaded. You can also open the GitHub Releases page and download a build manually.';
+        showCheck('Try again');
+        showRelease(false);
+        break;
+      case 'download-error':
+        statusText = 'Download failed.';
+        detailText = update.error || 'Please try again.';
+        updateStatus.className = 'update-status is-error';
+        downloadUpdateBtn.hidden = false;
+        downloadUpdateBtn.querySelector('span').textContent = 'Try download again';
+        showCheck('Check again', false);
+        showRelease(false);
+        break;
+      default:
+        hintText = 'Update checks are manual. Pinloom contacts GitHub only when you press a button here. You can also download from the stable release page yourself.';
+        showCheck('Check for updates');
+        showRelease(false);
+        break;
+    }
+
+    updateStatus.textContent = statusText;
+    if (detailText) {
+      updateDetail.hidden = false;
+      updateDetail.textContent = detailText;
+    }
+    if (hintText) {
+      updateHint.hidden = false;
+      updateHint.textContent = hintText;
+    }
+  }
+
+  function onUpdateProgress(progress) {
+    if (!progress || typeof progress !== 'object') return;
+    if (progress.phase === 'downloading' || progress.phase === 'done') {
+      if (update.phase !== 'downloading' && update.phase !== 'canceling') return;
+      update.progress = {
+        percent: progress.percent,
+        received: Number(progress.received) || 0,
+        total: Number(progress.total) || 0
+      };
+      if (update.phase === 'downloading') renderProgress();
+    }
+  }
+
+  async function checkForUpdates() {
+    if (!info || ['checking', 'downloading', 'canceling', 'installing'].includes(update.phase)) return;
+    if (bannerEl.dataset.source === 'action') hideBanner();
+    update.phase = 'checking';
+    update.check = null;
+    update.downloaded = null;
+    update.error = null;
+    update.installError = null;
+    update.installMessage = null;
+    renderUpdate();
+    try {
+      const result = await api.checkForUpdates();
+      if (!result || !result.ok) {
+        update.phase = 'check-error';
+        update.error = (result && result.error) || 'The update check failed.';
+        renderUpdate();
+        return;
+      }
+      update.check = result;
+      if (result.noRelease) update.phase = 'no-release';
+      else if (!result.updateAvailable) update.phase = 'up-to-date';
+      else update.phase = 'available';
+      renderUpdate();
+    } catch (error) {
+      console.error(error);
+      update.phase = 'check-error';
+      update.error = `The update check failed: ${error.message}`;
+      renderUpdate();
+    }
+  }
+
+  async function downloadUpdate() {
+    if (!update.check || !update.check.asset || !['available', 'download-error'].includes(update.phase)) return;
+    update.phase = 'downloading';
+    update.error = null;
+    update.installError = null;
+    update.installMessage = null;
+    update.progress = { percent: update.check.asset.size ? 0 : null, received: 0, total: update.check.asset.size || 0 };
+    renderUpdate();
+    try {
+      const result = await api.downloadUpdate();
+      if (result && result.ok) {
+        update.downloaded = result;
+        update.phase = 'downloaded';
+        renderUpdate();
+      } else if (result && result.canceled) {
+        update.phase = 'available';
+        renderUpdate();
+        showToast('Download canceled.', 'info');
+      } else {
+        update.phase = 'download-error';
+        update.error = (result && result.error) || 'The download failed.';
+        renderUpdate();
+      }
+    } catch (error) {
+      console.error(error);
+      update.phase = 'download-error';
+      update.error = `The download failed: ${error.message}`;
+      renderUpdate();
+    }
+  }
+
+  function cancelDownload() {
+    if (update.phase !== 'downloading') return;
+    update.phase = 'canceling';
+    renderUpdate();
+    api.cancelUpdateDownload().catch((error) => console.error(error));
+  }
+
+  async function installUpdate() {
+    if (update.phase !== 'downloaded' || !update.downloaded) return;
+    update.phase = 'installing';
+    update.installError = null;
+    update.installMessage = null;
+    renderUpdate();
+    try {
+      const result = await api.installUpdate();
+      if (result && result.ok) {
+        update.installMessage = result.message || '';
+        if (result.quitting) {
+          update.phase = 'installing';
+          renderUpdate();
+          setBanner('update', 'Updating Pinloom', update.installMessage, 'info');
+        } else {
+          update.phase = 'downloaded';
+          renderUpdate();
+          showToast(update.installMessage || 'The update is ready in your file manager.', 'success', 4800);
+        }
+      } else {
+        update.phase = 'downloaded';
+        update.installError = (result && result.error) || 'Could not start the update.';
+        renderUpdate();
+        showActionError(update.installError);
+      }
+    } catch (error) {
+      console.error(error);
+      update.phase = 'downloaded';
+      update.installError = `Could not start the update: ${error.message}`;
+      renderUpdate();
+      showActionError(update.installError);
+    }
+  }
+
+  async function openReleasePage() {
+    try {
+      const result = await api.openReleasePage();
+      if (!result || !result.ok) showToast((result && result.error) || 'Could not open the release page.', 'error');
+    } catch (error) {
+      console.error(error);
+      showToast(`Could not open the release page: ${error.message}`, 'error');
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Toast
+  // ---------------------------------------------------------------------------
+
+  function showToast(message, kind = 'info', duration = 3400) {
+    clearTimeout(toastTimer);
+    toastEl.hidden = false;
+    toastEl.textContent = message;
+    toastEl.className = `toast${kind === 'error' ? ' is-error' : kind === 'success' ? ' is-success' : ''}`;
+    if (duration > 0) {
+      toastTimer = setTimeout(() => { toastEl.hidden = true; }, duration);
+    }
+  }
+})();
