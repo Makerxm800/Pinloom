@@ -1,0 +1,38 @@
+name: Bootstrap source
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    if: contains(github.event.head_commit.message, '[bootstrap]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download source archive
+        run: |
+          set -euo pipefail
+          PAGE="https://tmpfiles.org/wdA8sNaDJhr8/pinloom-src.tar.gz"
+          curl -fsSL -A "Mozilla/5.0" "$PAGE" -o /tmp/page.html
+          LINK=$(grep -oE 'https://tmpfiles.org/dl/[^\"]+pinloom-src\\.tar\\.gz' /tmp/page.html | head -1)
+          echo "Download link: $LINK"
+          test -n "$LINK"
+          curl -fsSL "$LINK" -o /tmp/pinloom-src.tar.gz
+          file /tmp/pinloom-src.tar.gz
+          tar -tzf /tmp/pinloom-src.tar.gz | wc -l
+      - name: Import source
+        run: |
+          set -euo pipefail
+          tar -xzf /tmp/pinloom-src.tar.gz -C .
+          rm -f .github/workflows/bootstrap.yml
+          git config user.name "Moustafa Haidar"
+          git config user.email "makerxm800@users.noreply.github.com"
+          git add -A
+          git status --short | head -80
+          git commit -m "Pinloom 1.0.0: Phase 1 capture toolkit, UI polish and docs"
+          git push origin HEAD:main
