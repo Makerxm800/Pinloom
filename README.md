@@ -28,7 +28,7 @@ pinloom/
 │   ├── renderer/                Sandboxed UI windows
 │   │   ├── overlay.*            Capture overlay: selection, snapping, loupe,
 │   │   │                        colour picker, history replay, annotation editor
-│   │   ├── pin.*                Floating pinned windows (images and colour swatches)
+│   │   ├── pin.*                Floating pinned windows (images, GIFs, colour, text, rich text)
 │   │   ├── gallery.*            Capture history gallery
 │   │   ├── settings.*           Settings and stable-update panel
 │   │   └── ui.css               Shared tokens, buttons, toast, motion base
@@ -36,6 +36,9 @@ pinloom/
 │       ├── geometry.js          Pin placement, resize, zoom, clamping
 │       ├── ui-detect.js         Visual UI-region detector, snapping helpers
 │       ├── color.js             Colour parse/format (HEX, RGB, HSL, names)
+│       ├── annotations.js       Overlay annotation tools, styles, callouts, eraser helpers
+│       ├── pin-content.js       Safe rich-text HTML, GIF inspection, text sizing, paste plan
+│       ├── pin-groups.js        Pin group labels, members and summaries
 │       └── gif.js               Static GIF89a encoder (216-colour palette, LZW)
 ├── scripts/generate-icons.js    Brand icon generator
 ├── assets/icons/                App and tray icons
@@ -52,12 +55,12 @@ pinloom/
 | Main process | Captures each display with `desktopCapturer`, opens one frameless overlay per display, owns global hotkeys, tray, clipboard, pins, history, saves, and updates. |
 | Preloads | Expose only the IPC calls each window needs. No Node access in renderers. |
 | Overlay renderer | Freezes the capture as an image, lets the user select from the live screen or an earlier snip, shows the magnifier/colour HUD, detects UI regions from pixels, and hosts the annotation editor. |
-| Shared modules | Geometry, colour conversion, UI detection, GIF encoding, annotation styles, callout numbering, bounds and eraser hit-testing. Pure functions with unit tests. |
+| Shared modules | Geometry (including pin rotation and flips), colour conversion, UI detection, GIF encoding, annotation helpers, safe rich-text sanitising, GIF frame inspection, text sizing and pin group helpers. Pure functions with unit tests. |
 | Storage | Settings JSON, PNG capture history + JPEG thumbnails, and saves. Portable mode keeps everything in `Pinloom-data`. |
 
 ### Phase roadmap
 
-The full product is split into four phases. Phases 1 and 2 are complete; the repo already contains working parts of Phase 3.
+The full product is split into four phases. Phases 1, 2 and 3 are complete; Phase 4 is planned.
 
 1. **Phase 1 — Core Capture (complete)**
    - Global capture hotkey, one overlay per display, HiDPI-aware pixel mapping.
@@ -79,9 +82,15 @@ The full product is split into four phases. Phases 1 and 2 are complete; the rep
    - Colour palette and stroke, text, block or callout size.
    - Later polish: leader lines and renumbering for callouts, custom colour picker, and saved style presets.
 
-3. **Phase 3 — Floating Paste Windows (in progress)**
-   - Working now: clipboard image pins and colour swatch pins, always-on-top frameless windows, drag, resize, mouse-wheel zoom, opacity, close.
-   - Still planned: plain text and HTML/rich-text pins, animated GIF pins, rotate and flip, thumbnail mode, click-through mode, hide/show-all, pin groups, and keyboard transforms.
+3. **Phase 3 — Floating Paste Windows (complete)**
+   - Clipboard pins: images, colour swatches, plain text, HTML/rich-text and animated GIFs.
+   - Always-on-top frameless pin windows with drag, corner resize, mouse-wheel zoom, opacity and close.
+   - Text and rich-text pins on a readable light card; clipboard HTML is reduced to a safe formatting subset before display.
+   - Animated GIF pins keep the original GIF bytes so the pin animates. Paste from an `image/gif` clipboard item or copy the path of a local GIF or image file.
+   - Rotate 90° (clockwise and counter-clockwise) and flip horizontally or vertically for image and GIF pins.
+   - Pin groups: create a group, join or leave groups from any pin, drag a group together, rotate or flip grouped image pins together, or close all pins in a group.
+   - Pin keyboard shortcuts: `R` / `Shift+R`, `H`, `V`, `G`.
+   - Later polish: thumbnail mode, click-through mode, hide/show-all, and restoring pins after a restart.
 
 4. **Phase 4 — OCR & Extras (planned)**
    - Offline OCR on a selected region or pinned image (planned: local Tesseract.js).
@@ -97,7 +106,7 @@ The full product is split into four phases. Phases 1 and 2 are complete; the rep
 | Where | Key | Action |
 | --- | --- | --- |
 | Anywhere | `F1` | Start a capture (changeable in Settings) |
-| Anywhere | `F2` | Paste clipboard as a pin (image or colour value) |
+| Anywhere | `F2` | Paste clipboard as a pin (image, GIF, colour value, text, rich text or local image path) |
 | Selecting | Drag | Draw a selection |
 | Selecting | Click a highlighted box | Capture that detected UI element |
 | Selecting | `Alt` (hold) | Bypass UI snapping |
@@ -118,8 +127,11 @@ The full product is split into four phases. Phases 1 and 2 are complete; the rep
 | Adjusting area | `Shift` + key | Move by 10 image pixels |
 | Adjusting area | `Alt` + `W A S D` | Shrink that edge inward |
 | Adjusting area | `Enter` | Finish adjusting |
-| Pin window | Drag / corners / wheel | Move / resize / zoom |
-| Pin window | `Esc` | Close pin |
+| Pin window | Drag / corners / wheel | Move / resize / zoom (a grouped pin moves the whole group) |
+| Pin window | `R` / `Shift+R` | Rotate image or GIF pin 90° clockwise / counter-clockwise |
+| Pin window | `H` / `V` | Flip image or GIF pin horizontally / vertically |
+| Pin window | `G` | Open or close the pin groups panel |
+| Pin window | `Esc` | Close the groups panel, or close the pin when the panel is closed |
 
 If you choose `F2` as the screenshot hotkey in Settings, the paste hotkey releases `F2`; clipboard paste stays available from the tray menu and `--paste`.
 
@@ -142,7 +154,15 @@ rgb(255, 92, 138)
 hsl(343, 100%, 68%)
 ```
 
-Copy a colour value (or an image) anywhere and press `F2`. A colour value can be `#rgb`, `#rrggbb`, `rgb(...)`, `rgba(...)`, `hsl(...)`, or a common colour name. Pinloom pins it as a solid colour swatch window with a readable label. Plain text and rich-text pins are planned for Phase 3; until then Pinloom explains that it can only pin images and colour values.
+Copy something and press `F2` to pin it. Pinloom chooses the pin kind in this order:
+
+1. **Animated or static GIF**: an `image/gif` clipboard item, or a copied local `.gif` file path.
+2. **Image**: a clipboard image, or a copied local `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp` or `.gif` file path.
+3. **Colour swatch**: a colour value such as `#rgb`, `#rrggbb`, `rgb(...)`, `rgba(...)`, `hsl(...)`, or a common colour name. Pinloom shows a solid swatch window with a readable label.
+4. **Rich text**: clipboard HTML. Pinloom keeps safe formatting (headings, bold, italic, lists, tables, links, code and inline data images) and removes scripts, event handlers, inline styles, forms, remote images and unsafe links. The pin renders on a light card.
+5. **Plain text**: any other non-empty text. Line breaks are kept on a light card.
+
+Local image paths can be absolute paths or `file://` URIs. On some systems the clipboard converts an animated GIF to a static image; copy the GIF file path instead to keep the animation.
 
 ### Replaying earlier snips
 
@@ -171,7 +191,7 @@ The **Save as** selector in the annotation toolbar writes:
 | WebP | Quality 92, encoded by Chromium |
 | GIF | Static single-frame GIF89a, 216-colour web-safe palette with ordered dithering and LZW compression |
 
-GIF output is a static image; animated GIF support for pins is planned for Phase 3. The selected format also chooses the save dialog filter and extension.
+GIF **save** writes a static image. Animated GIF **pins** keep the original GIF bytes and animate in the pin window. The selected format also chooses the save dialog filter and extension.
 
 ### Annotations, styles and eraser
 
@@ -180,6 +200,23 @@ GIF output is a static image; animated GIF support for pins is planned for Phase
 - **Eraser:** press `E` and click or drag over an annotation to remove the whole annotation. A ring follows the cursor. Each eraser drag is one undo step, and redo can restore the removal.
 - **Style panel:** click the sliders button in the toolbar to choose the line style (solid, dashed, dotted), fill (none, soft, solid for rectangles and ellipses), and shadow (on or off). The panel applies to new shapes, lines, arrows and callouts. Text labels keep their own readable shadow. Existing annotations keep the style they were drawn with.
 - **Undo and redo:** the toolbar buttons and keyboard shortcuts cover every drawing, text label and eraser drag. A new action clears the redo stack.
+
+### Pin windows
+
+Every pin is a small always-on-top frameless window. Hover it to show the toolbar:
+
+- **Content opacity** slider (30%–100%).
+- **Rotate** button (`R`, or `Shift+R` for counter-clockwise) and **flip** buttons (`H` horizontal, `V` vertical) for image and GIF pins. Rotating swaps the window width and height around its centre and keeps the pin inside the working area.
+- **Pin groups** button (`G`) and optional group badge. The panel can create a new group, join an existing group, leave the current group, or close every pin in the group.
+- **Close** (`Esc`).
+
+Group behaviour:
+
+- Drag any pin in a group to move all pins in that group together. Ungrouped pins stay where they are.
+- Rotate or flip any grouped image pin to apply the same change to every image or GIF pin in the group. Text and colour pins stay in the group for moving only.
+- Group state is kept while Pinloom is running; pins and groups are not restored after a restart.
+
+Text and rich-text pins use a light card with readable dark text. Long rich text scrolls with the mouse wheel; use the corner handles or zoom to make the pin larger.
 
 ### History playback and the gallery
 
@@ -205,7 +242,7 @@ On Linux, Electron needs the usual GTK/NSS/X11 libraries. Wayland users should a
 | Flag | Action |
 | --- | --- |
 | `--screenshot` | Open the capture overlay now |
-| `--paste` | Pin the current clipboard image or colour value |
+| `--paste` | Pin the current clipboard image, colour value, text, rich text or local image path |
 | `--history` | Open the history window |
 | `--settings` | Open Settings |
 | `--portable` | Force portable mode for this launch |
@@ -273,11 +310,11 @@ Windows and macOS builds are unsigned, so SmartScreen or Gatekeeper may ask for 
 ## Tests
 
 ```bash
-npm test          # unit tests with node:test (107 tests)
+npm test          # unit tests with node:test (121 tests)
 npm run test:e2e  # Electron smoke test on Linux/X11 with xdotool + Playwright
 ```
 
-Unit tests cover geometry, settings, portable paths, history, capture error text, update selection/download/verification, colour parsing/formatting, UI region detection, snapping helpers, GIF encoding (including an LZW decode round-trip), and annotation helpers (style normalisation and cycling, dash patterns, fill opacity, callout numbering and radius, bounds, eraser hit-testing and HiDPI scaling).
+Unit tests cover geometry (including pin rotation, aspect swapping, work-area clamping, flips and translation), settings, portable paths, history, capture error text, update selection/download/verification, colour parsing/formatting, UI region detection, snapping helpers, GIF encoding (including an LZW decode round-trip), annotation helpers (style normalisation and cycling, dash patterns, fill opacity, callout numbering and radius, bounds, eraser hit-testing and HiDPI scaling), and pin helpers (HTML sanitising, HTML-to-text, GIF frame inspection, text normalising and sizing, local path parsing, paste priority, and group membership/summaries).
 
 The end-to-end smoke test (`scripts/e2e-smoke.js`) starts the real Electron app on a Linux X11 display, opens a test window, and drives the app with the real global hotkeys and mouse/keyboard:
 
@@ -290,6 +327,7 @@ The end-to-end smoke test (`scripts/e2e-smoke.js`) starts the real Electron app 
 - Saving real PNG, GIF, WebP, and JPEG files and checking their signatures
 - Copy action and image pin creation
 - Clipboard colour paste with F2 and colour swatch window contents
+- Phase 3 pins: plain text pin, sanitised HTML pin (script, unsafe link and remote image removed), animated GIF pin from a copied file path, window rotation and flips, group creation and join, group drag with `xdotool`, group rotate and flip, and closing a group
 
 It needs Linux, a running X server (Xvfb is fine), `xdotool`, and Playwright Chromium is **not** required because it launches the installed Electron binary. Optional environment variables at the top of `scripts/e2e-smoke.js` let it run inside a sandbox wrapper.
 
@@ -304,11 +342,13 @@ It needs Linux, a running X server (Xvfb is fine), `xdotool`, and Playwright Chr
 ## Known limits
 
 - **Visual UI detection** is pixel-based (see above); it does not read the OS accessibility tree and may miss custom-drawn controls.
-- **GIF save** is static only.
+- **GIF save** is static only. Animated GIF pins need the original GIF bytes: paste an `image/gif` clipboard item or copy the path of a local `.gif` file. Some OS clipboards turn a copied animated GIF into a static PNG.
+- **Rich-text pins** keep only a safe formatting subset. Scripts, inline styles, forms, remote images and non-HTTP(S)/mailto links are removed. Links are displayed but do not open from the pin.
+- **Rotation and flips** apply to image and GIF pins only. Text, rich-text and colour pins cannot be rotated or flipped.
+- **Pin groups** live in memory for the current run. Closing a group closes all pins in it; groups are not saved after a restart.
 - **Eraser** removes whole annotations; it does not paint away pixels from the screenshot.
 - **Styles** apply to new annotations. There is no selection tool to restyle an annotation after it is drawn (undo and draw again).
 - **Callouts** do not renumber after one is erased; the next callout uses the next number after the highest one in use.
-- **Text and HTML pins** are not enabled yet; clipboard paste currently accepts images and colour values. Animated GIF pins are also Phase 3.
 - **Wayland** screen capture and global shortcuts depend on the desktop portal; if the portal is unavailable, use an X11 session.
 - **macOS** requires Screen Recording permission; unsigned builds may need right-click → Open the first time.
 - **Unsigned builds** may show SmartScreen/Gatekeeper warnings.

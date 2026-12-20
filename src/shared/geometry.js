@@ -164,6 +164,74 @@
     };
   }
 
+  function normalizeRotation(rotation) {
+    const numeric = Number(rotation);
+    if (!Number.isFinite(numeric)) return 0;
+    return ((Math.round(numeric / 90) * 90) % 360 + 360) % 360;
+  }
+
+  function nextRotation(rotation, step = 1) {
+    return normalizeRotation(normalizeRotation(rotation) + (Number(step) || 0) * 90);
+  }
+
+  /** Content aspect after rotating the pin window by 90, 180 or 270 degrees. */
+  function rotatedAspect(aspect, rotation) {
+    const safeAspect = isFiniteNumber(aspect) && aspect > 0 ? aspect : 1;
+    const normalized = normalizeRotation(rotation);
+    return normalized === 90 || normalized === 270 ? 1 / safeAspect : safeAspect;
+  }
+
+  /**
+   * Rotate a pin by a quarter turn: swap width and height for 90/270 and
+   * keep the centre point fixed. Optional workArea keeps the new bounds on
+   * the display with an 8 px margin.
+   */
+  function rotatePinBounds({ bounds, rotation, workArea = null, margin = 8 }) {
+    const start = {
+      x: Math.round(bounds.x),
+      y: Math.round(bounds.y),
+      width: Math.max(1, Math.round(bounds.width)),
+      height: Math.max(1, Math.round(bounds.height))
+    };
+    const normalized = normalizeRotation(rotation);
+    const quarterTurn = normalized === 90 || normalized === 270;
+    const width = quarterTurn ? start.height : start.width;
+    const height = quarterTurn ? start.width : start.height;
+    const centerX = start.x + start.width / 2;
+    const centerY = start.y + start.height / 2;
+    let x = Math.round(centerX - width / 2);
+    let y = Math.round(centerY - height / 2);
+    if (workArea && isFiniteNumber(workArea.x) && isFiniteNumber(workArea.y) && isFiniteNumber(workArea.width) && isFiniteNumber(workArea.height)) {
+      const areaX = Math.round(workArea.x);
+      const areaY = Math.round(workArea.y);
+      const areaWidth = Math.max(1, Math.round(workArea.width));
+      const areaHeight = Math.max(1, Math.round(workArea.height));
+      const safeMargin = Math.max(0, Number(margin) || 0);
+      x = clamp(x, areaX + safeMargin, Math.max(areaX + safeMargin, areaX + areaWidth - width - safeMargin));
+      y = clamp(y, areaY + safeMargin, Math.max(areaY + safeMargin, areaY + areaHeight - height - safeMargin));
+    }
+    return { x, y, width, height };
+  }
+
+  /** Toggle a horizontal or vertical flip flag. */
+  function flipAxis(flips, axis) {
+    const current = flips && typeof flips === 'object' ? flips : {};
+    const flipH = Boolean(current.flipH);
+    const flipV = Boolean(current.flipV);
+    if (axis === 'h') return { flipH: !flipH, flipV };
+    if (axis === 'v') return { flipH, flipV: !flipV };
+    return { flipH, flipV };
+  }
+
+  function translateBounds(bounds, dx, dy) {
+    return {
+      x: Math.round(bounds.x + (Number(dx) || 0)),
+      y: Math.round(bounds.y + (Number(dy) || 0)),
+      width: Math.max(1, Math.round(bounds.width)),
+      height: Math.max(1, Math.round(bounds.height))
+    };
+  }
+
   return {
     MIN_PIN_WIDTH,
     MIN_PIN_HEIGHT,
@@ -174,6 +242,12 @@
     maxWidthForAspect,
     placePin,
     resizePinBounds,
-    zoomPinBounds
+    zoomPinBounds,
+    normalizeRotation,
+    nextRotation,
+    rotatedAspect,
+    rotatePinBounds,
+    flipAxis,
+    translateBounds
   };
 });

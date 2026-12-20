@@ -256,3 +256,43 @@ test('helpers clamp and report the minimum width for tall images', () => {
   assert.equal(Geo.minWidthForAspect(0.25, 120, 60), 120);
   assert.equal(Geo.minWidthForAspect(0.25, 80, 600), 150);
 });
+
+test('rotation helpers normalize angles and swap the aspect for quarter turns', () => {
+  assert.equal(Geo.normalizeRotation(90), 90);
+  assert.equal(Geo.normalizeRotation(-90), 270);
+  assert.equal(Geo.normalizeRotation(450), 90);
+  assert.equal(Geo.normalizeRotation('nope'), 0);
+  assert.equal(Geo.nextRotation(0), 90);
+  assert.equal(Geo.nextRotation(270), 0);
+  assert.equal(Geo.nextRotation(0, -1), 270);
+  assert.equal(Geo.rotatedAspect(2, 0), 2);
+  assert.equal(Geo.rotatedAspect(2, 90), 0.5);
+  assert.equal(Geo.rotatedAspect(2, 180), 2);
+  assert.equal(Geo.rotatedAspect(2, 270), 0.5);
+});
+
+test('rotatePinBounds swaps width and height around the same centre', () => {
+  const bounds = { x: 100, y: 100, width: 400, height: 200 };
+  assert.deepEqual(Geo.rotatePinBounds({ bounds, rotation: 0 }), bounds);
+  assert.deepEqual(Geo.rotatePinBounds({ bounds, rotation: 180 }), bounds);
+  assert.deepEqual(Geo.rotatePinBounds({ bounds, rotation: 90 }), { x: 200, y: 0, width: 200, height: 400 });
+  assert.deepEqual(Geo.rotatePinBounds({ bounds, rotation: 270 }), { x: 200, y: 0, width: 200, height: 400 });
+});
+
+test('rotatePinBounds clamps the rotated pin into the work area', () => {
+  const bounds = { x: 0, y: 0, width: 200, height: 400 };
+  const workArea = { x: 0, y: 0, width: 500, height: 300 };
+  const rotated = Geo.rotatePinBounds({ bounds, rotation: 90, workArea });
+  assert.deepEqual(rotated, { x: 8, y: 92, width: 400, height: 200 });
+  const tall = { x: 0, y: 0, width: 400, height: 200 };
+  assert.deepEqual(Geo.rotatePinBounds({ bounds: tall, rotation: 90, workArea }), { x: 100, y: 8, width: 200, height: 400 });
+});
+
+test('flipAxis toggles one axis and translateBounds moves a pin', () => {
+  assert.deepEqual(Geo.flipAxis({ flipH: false, flipV: false }, 'h'), { flipH: true, flipV: false });
+  assert.deepEqual(Geo.flipAxis({ flipH: true, flipV: false }, 'v'), { flipH: true, flipV: true });
+  assert.deepEqual(Geo.flipAxis({ flipH: true, flipV: true }, 'h'), { flipH: false, flipV: true });
+  assert.deepEqual(Geo.flipAxis(null, 'v'), { flipH: false, flipV: true });
+  assert.deepEqual(Geo.translateBounds({ x: 10, y: 20, width: 100, height: 50 }, 15, -5), { x: 25, y: 15, width: 100, height: 50 });
+  assert.deepEqual(Geo.translateBounds({ x: 10, y: 20, width: 100, height: 50 }, 'x', 0), { x: 10, y: 20, width: 100, height: 50 });
+});

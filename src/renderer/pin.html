@@ -9,11 +9,15 @@
 </head>
 <body>
   <div id="pin" class="pin">
-    <img id="pinImage" class="pin-image" alt="Pinned screenshot" draggable="false">
+    <div id="pinMedia" class="pin-media" hidden>
+      <img id="pinImage" class="pin-image" alt="Pinned image" draggable="false">
+    </div>
     <div id="pinColor" class="pin-color" hidden>
       <span class="pin-color-tag">Colour swatch</span>
       <span id="pinColorLabel" class="pin-color-label"></span>
     </div>
+    <div id="pinText" class="pin-text" hidden></div>
+    <div id="pinRich" class="pin-rich" hidden></div>
 
     <div id="pinToolbar" class="pin-toolbar" role="toolbar" aria-label="Pin controls">
       <span class="opacity-icon" aria-hidden="true">
@@ -21,13 +25,33 @@
       </span>
       <input id="opacityRange" type="range" min="30" max="100" step="5" value="100" aria-label="Content opacity" title="Content opacity">
       <span id="opacityValue" class="opacity-value">100%</span>
+      <span id="transformSep" class="toolbar-sep" aria-hidden="true"></span>
+      <button id="rotateBtn" type="button" class="pin-tool" aria-label="Rotate 90 degrees clockwise" title="Rotate 90° (R, Shift+R for counter-clockwise)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.1"/><path d="M20 4v7h-7"/></svg>
+      </button>
+      <button id="flipHBtn" type="button" class="pin-tool" aria-label="Flip horizontally" title="Flip horizontal (H)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18" stroke-dasharray="2 2"/><path d="M8 7L3 12l5 5zM16 7l5 5-5 5z"/></svg>
+      </button>
+      <button id="flipVBtn" type="button" class="pin-tool" aria-label="Flip vertically" title="Flip vertical (V)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18" stroke-dasharray="2 2"/><path d="M7 8l5-5 5 5zM7 16l5 5 5-5z"/></svg>
+      </button>
       <span class="toolbar-sep" aria-hidden="true"></span>
+      <button id="groupBtn" type="button" class="pin-tool pin-group-btn" aria-label="Pin groups" aria-haspopup="true" aria-expanded="false" title="Pin groups (G)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="11" height="11" rx="2"/><path d="M8 4h10a2 2 0 0 1 2 2v10"/></svg>
+        <span id="groupBadge" class="pin-group-badge" hidden></span>
+      </button>
       <button id="closeBtn" type="button" class="pin-close" aria-label="Close pin" title="Close pin (Esc)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
     </div>
 
-    <div class="pin-tip" aria-hidden="true">Drag to move · Scroll to zoom</div>
+    <div id="groupPanel" class="pin-group-panel" role="dialog" aria-label="Pin groups" hidden>
+      <div class="group-panel-title">Pin groups</div>
+      <div id="groupList" class="group-list"></div>
+      <p id="groupHint" class="group-hint"></p>
+    </div>
+
+    <div class="pin-tip" aria-hidden="true">Drag to move · Scroll to zoom · R rotate · H / V flip</div>
 
     <button type="button" class="pin-handle handle-nw" data-direction="nw" aria-label="Resize pin from top left" title="Drag to resize"></button>
     <button type="button" class="pin-handle handle-ne" data-direction="ne" aria-label="Resize pin from top right" title="Drag to resize"></button>
@@ -40,6 +64,7 @@
     </div>
   </div>
 
+  <script src="../shared/pin-content.js"></script>
   <script src="pin.js"></script>
 </body>
 </html>

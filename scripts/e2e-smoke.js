@@ -28,6 +28,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { _electron: electron } = require('playwright-core');
+const Gif = require('../src/shared/gif');
 
 const ROOT = path.resolve(__dirname, '..');
 const DISPLAY = process.env.DISPLAY || ':99';
@@ -82,6 +83,47 @@ function sendKey(key) {
   } else {
     execFileSync('xdotool', ['key', key], { env, timeout: 10000, stdio: 'pipe' });
   }
+}
+
+function moveCursor(x, y) {
+  const env = { ...process.env, DISPLAY };
+  const px = String(Math.round(x));
+  const py = String(Math.round(y));
+  if (process.env.PINLOOM_E2E_XDOTOOL_WRAPPER) {
+    execFileSync(
+      process.env.PINLOOM_E2E_XDOTOOL_WRAPPER,
+      ['/bin/bash', '-c', `DISPLAY=${DISPLAY} xdotool mousemove --sync ${px} ${py}`],
+      { env, timeout: 10000, stdio: 'pipe' }
+    );
+  } else {
+    execFileSync('xdotool', ['mousemove', '--sync', px, py], { env, timeout: 10000, stdio: 'pipe' });
+  }
+}
+
+function makeAnimatedGif(width = 64, height = 48) {
+  const solid = (r, g, b) => {
+    const rgba = new Uint8Array(width * height * 4);
+    for (let i = 0; i < width * height; i += 1) {
+      rgba[i * 4] = r;
+      rgba[i * 4 + 1] = g;
+      rgba[i * 4 + 2] = b;
+      rgba[i * 4 + 3] = 255;
+    }
+    return Buffer.from(Gif.encodeGif(rgba, width, height, { dither: false }));
+  };
+  const first = solid(255, 70, 60);
+  const second = solid(60, 130, 255);
+  const descriptor = first[10] & 0x80 ? 13 + 3 * (1 << ((first[10] & 7) + 1)) : 13;
+  const loop = Buffer.from('21FF0B4E45545343415045322E300301000000', 'hex');
+  const gce = Buffer.from([0x21, 0xf9, 0x04, 0x00, 0x0c, 0x00, 0x00, 0x00]);
+  return Buffer.concat([
+    first.subarray(0, descriptor),
+    loop,
+    first.subarray(descriptor, first.length - 1),
+    gce,
+    second.subarray(descriptor, second.length - 1),
+    Buffer.from([0x3b])
+  ]);
 }
 
 function fixtureHtml() {
@@ -572,6 +614,220 @@ async function main() {
   assert(colorInfo.label === '#ff5c8a', 'colour swatch shows the pasted value');
   assert(/#ff5c8a/.test(colorInfo.title), 'colour swatch window title shows the colour');
   log('clipboard colour paste ok', colorInfo);
+
+  // -------------------------------------------------------------------------
+  // 6. Phase 3 pins: text, HTML, animated GIF, rotate/flip and pin groups
+  // -------------------------------------------------------------------------
+  const pinBoundsByTitle = (part) => app.evaluate(({ BrowserWindow }, titlePart) => {
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate && candidate.getTitle().includes(titlePart));
+    return win ? win.getBounds() : null;
+  }, part);
+  const pinState = (page) => page.evaluate(() => window.pinloomPin.getState());
+  const revealToolbar = async (page) => {
+    await page.hover('#pin');
+    await page.waitForTimeout(240);
+  };
+
+  // Plain text pin.
+  await app.evaluate(async ({ clipboard }) => {
+    await clipboard.writeText('Pinloom text pin\nSecond line with <b>tags</b> shown as text');
+  });
+  const textPinPromise = app.waitForEvent('window', { timeout: 10000 });
+  sendKey('F2');
+  const textPage = await textPinPromise;
+  await textPage.waitForLoadState('domcontentloaded');
+  await textPage.waitForSelector('#pinText:not([hidden])', { timeout: 8000 });
+  const textInfo = await textPage.evaluate(async () => {
+    const state = await window.pinloomPin.getState();
+    const textEl = document.getElementById('pinText');
+    return {
+      kind: state.kind,
+      text: textEl.textContent,
+      whiteSpace: getComputedStyle(textEl).whiteSpace,
+      background: getComputedStyle(document.getElementById('pin')).backgroundColor,
+      title: document.title,
+      transformHidden: document.getElementById('rotateBtn').hidden
+    };
+  });
+  assert(textInfo.kind === 'text', 'plain text becomes a text pin');
+  assert(textInfo.text.includes('Second line with <b>tags</b> shown as text'), 'text pin shows markup as literal text');
+  assert(textInfo.whiteSpace === 'pre-wrap', 'text pin keeps line breaks');
+  assert(textInfo.background === 'rgb(255, 255, 255)', 'text pin has a light readable background');
+  assert(textInfo.transformHidden, 'text pins hide rotate and flip buttons');
+  log('text pin ok', { kind: textInfo.kind, title: textInfo.title });
+
+  // HTML / rich-text pin with script, unsafe link and remote image removed.
+  const richHtml = '<h2>Release notes</h2><p>Hello <b>bold</b> <a href="https://example.com/docs" onclick="window.__xss=1">docs</a> <a href="javascript:alert(1)">bad</a></p><script>window.__xss=2;<\/script><img src="https://example.com/track.png" onerror="window.__xss=3">';
+  await app.evaluate(async ({ clipboard, ClipboardItem }, html) => {
+    await clipboard.write([new ClipboardItem({ 'text/html': html, 'text/plain': 'Release notes Hello bold docs bad' })]);
+  }, richHtml);
+  const htmlPinPromise = app.waitForEvent('window', { timeout: 10000 });
+  sendKey('F2');
+  const htmlPage = await htmlPinPromise;
+  await htmlPage.waitForLoadState('domcontentloaded');
+  await htmlPage.waitForSelector('#pinRich:not([hidden])', { timeout: 8000 });
+  const htmlInfo = await htmlPage.evaluate(async () => {
+    const state = await window.pinloomPin.getState();
+    const rich = document.getElementById('pinRich');
+    return {
+      kind: state.kind,
+      leakedScript: typeof window.__xss,
+      heading: rich.querySelector('h2') ? rich.querySelector('h2').textContent : null,
+      bold: rich.querySelector('b') ? rich.querySelector('b').textContent : null,
+      links: Array.from(rich.querySelectorAll('a')).map((link) => ({
+        text: link.textContent,
+        href: link.getAttribute('href'),
+        rel: link.getAttribute('rel') || '',
+        onclick: link.getAttribute('onclick')
+      })),
+      scripts: rich.querySelectorAll('script').length,
+      images: rich.querySelectorAll('img').length,
+      title: document.title
+    };
+  });
+  assert(htmlInfo.kind === 'html', 'HTML clipboard becomes a rich-text pin');
+  assert(htmlInfo.leakedScript === 'undefined', 'sanitized HTML pin does not run scripts');
+  assert(htmlInfo.heading === 'Release notes' && htmlInfo.bold === 'bold', 'safe rich formatting is kept');
+  assert(htmlInfo.scripts === 0 && htmlInfo.images === 0, 'scripts and remote images are removed');
+  assert(htmlInfo.links.length === 1 && htmlInfo.links[0].href === 'https://example.com/docs' && htmlInfo.links[0].rel.includes('noopener') && htmlInfo.links[0].onclick === null, 'only safe links with rel attributes survive');
+  log('HTML pin ok', { kind: htmlInfo.kind, links: htmlInfo.links.length });
+
+  // Animated GIF pin from a copied local file path.
+  const gifHostPath = path.join(HOST_SAVE_DIR, 'anim.gif');
+  const gifMainPath = path.join(SAVE_DIR, 'anim.gif');
+  fs.writeFileSync(gifHostPath, makeAnimatedGif(64, 48));
+  await app.evaluate(async ({ clipboard }, filePath) => { await clipboard.writeText(filePath); }, gifMainPath);
+  const gifPinPromise = app.waitForEvent('window', { timeout: 10000 });
+  sendKey('F2');
+  const gifPage = await gifPinPromise;
+  await gifPage.waitForLoadState('domcontentloaded');
+  await gifPage.waitForFunction(() => {
+    const image = document.getElementById('pinImage');
+    return Boolean(image && !image.hidden && image.complete && image.naturalWidth > 0);
+  }, null, { timeout: 8000 });
+  const gifInfo = await gifPage.evaluate(async () => {
+    const state = await window.pinloomPin.getState();
+    const image = document.getElementById('pinImage');
+    return {
+      kind: state.kind,
+      width: state.width,
+      height: state.height,
+      frames: state.frames,
+      animated: state.animated,
+      srcPrefix: image.src.slice(0, 22),
+      naturalWidth: image.naturalWidth,
+      naturalHeight: image.naturalHeight,
+      title: document.title,
+      rotateHidden: document.getElementById('rotateBtn').hidden
+    };
+  });
+  assert(gifInfo.kind === 'gif' && gifInfo.animated === true && gifInfo.frames === 2, 'animated GIF paste reads both frames');
+  assert(gifInfo.srcPrefix === 'data:image/gif;base64,', 'GIF pin keeps the original GIF bytes for animation');
+  assert(gifInfo.naturalWidth === 64 && gifInfo.naturalHeight === 48, 'GIF pin has the expected pixel size');
+  assert(/Animated GIF/.test(gifInfo.title), 'GIF pin title names the animation');
+  assert(!gifInfo.rotateHidden, 'GIF pins show rotate and flip buttons');
+  log('animated GIF pin ok', { frames: gifInfo.frames, size: [gifInfo.width, gifInfo.height] });
+
+  // Rotate and flip on the GIF pin.
+  const gifBoundsBefore = await pinBoundsByTitle('Animated GIF');
+  await revealToolbar(gifPage);
+  await gifPage.click('#rotateBtn');
+  await waitFor(async () => (await pinState(gifPage)).transform.rotation === 90, 3000);
+  const gifBoundsRotated = await pinBoundsByTitle('Animated GIF');
+  assert(Math.abs(gifBoundsRotated.width - gifBoundsBefore.height) <= 1 && Math.abs(gifBoundsRotated.height - gifBoundsBefore.width) <= 1, 'rotating swaps the pin window width and height');
+  const workArea = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().workArea);
+  const rotatedWidth = gifBoundsBefore.height;
+  const rotatedHeight = gifBoundsBefore.width;
+  const clampInto = (value, min, max) => Math.max(min, Math.min(Math.max(min, max), value));
+  const expectedRotateX = clampInto(Math.round(gifBoundsBefore.x + gifBoundsBefore.width / 2 - rotatedWidth / 2), workArea.x + 8, Math.max(workArea.x + 8, workArea.x + workArea.width - rotatedWidth - 8));
+  const expectedRotateY = clampInto(Math.round(gifBoundsBefore.y + gifBoundsBefore.height / 2 - rotatedHeight / 2), workArea.y + 8, Math.max(workArea.y + 8, workArea.y + workArea.height - rotatedHeight - 8));
+  assert(Math.abs(gifBoundsRotated.x - expectedRotateX) <= 2 && Math.abs(gifBoundsRotated.y - expectedRotateY) <= 2, `rotating keeps the centre and stays inside the work area (${JSON.stringify(gifBoundsRotated)})`);
+  await waitFor(async () => gifPage.evaluate(() => {
+    const media = document.getElementById('pinMedia');
+    return parseInt(media.style.width, 10) === window.innerHeight && parseInt(media.style.height, 10) === window.innerWidth;
+  }), 3000);
+  await gifPage.keyboard.press('h');
+  await waitFor(async () => (await pinState(gifPage)).transform.flipH === true, 3000);
+  await gifPage.keyboard.press('v');
+  await waitFor(async () => (await pinState(gifPage)).transform.flipV === true, 3000);
+  const gifTransform = await gifPage.evaluate(() => document.getElementById('pinMedia').style.transform);
+  assert(gifTransform.includes('rotate(90deg)') && gifTransform.includes('scaleX(-1)') && gifTransform.includes('scaleY(-1)'), `GIF pin media uses the rotate and flip transform (${gifTransform})`);
+  log('rotate and flip ok', gifTransform);
+
+  // Pin groups: group the GIF pin with the earlier image pin.
+  await revealToolbar(gifPage);
+  await gifPage.click('#groupBtn');
+  await gifPage.waitForSelector('#groupPanel:not([hidden])', { timeout: 3000 });
+  await gifPage.click('[data-group-action="new"]');
+  const gifGrouped = await waitFor(async () => {
+    const current = await pinState(gifPage);
+    return current.groupId ? current : null;
+  }, 3000);
+  const groupId = gifGrouped.groupId;
+  assert(/^g\d+$/.test(groupId) && gifGrouped.groupCount === 1, 'new group created for the GIF pin');
+  await waitFor(async () => gifPage.evaluate(() => !document.getElementById('groupBadge').hidden), 2500);
+
+  await revealToolbar(pinPage);
+  await pinPage.click('#groupBtn');
+  await pinPage.waitForSelector('#groupPanel:not([hidden])', { timeout: 3000 });
+  await pinPage.waitForSelector(`[data-group-action="join"][data-group-id="${groupId}"]`, { timeout: 3000 });
+  await pinPage.click(`[data-group-action="join"][data-group-id="${groupId}"]`);
+  await waitFor(async () => (await pinState(pinPage)).groupId === groupId, 3000);
+  await waitFor(async () => (await pinState(gifPage)).groupCount === 2, 3000);
+  assert((await pinState(textPage)).groupId === null, 'ungrouped text pin stays out of the group');
+  log('pin group join ok', groupId);
+
+  // Drag the grouped image pin: both group members move, the text pin does not.
+  const imageBoundsBeforeDrag = await pinBoundsByTitle('Image pin');
+  const gifBoundsBeforeDrag = await pinBoundsByTitle('Animated GIF');
+  const textBoundsBeforeDrag = await pinBoundsByTitle('text pin');
+  const cursorStart = await app.evaluate(({ screen }) => screen.getCursorScreenPoint());
+  const dragViewport = await pinPage.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  await pinPage.mouse.move(Math.round(dragViewport.width / 2), Math.round(dragViewport.height - 22));
+  await pinPage.mouse.down();
+  await pinPage.waitForSelector('#pin.dragging', { timeout: 2500 });
+  moveCursor(cursorStart.x + 64, cursorStart.y + 36);
+  await waitFor(async () => {
+    const imageNow = await pinBoundsByTitle('Image pin');
+    const gifNow = await pinBoundsByTitle('Animated GIF');
+    return imageNow.x === imageBoundsBeforeDrag.x + 64
+      && imageNow.y === imageBoundsBeforeDrag.y + 36
+      && gifNow.x === gifBoundsBeforeDrag.x + 64
+      && gifNow.y === gifBoundsBeforeDrag.y + 36;
+  }, 3000);
+  await pinPage.mouse.up();
+  await waitFor(async () => !(await pinPage.locator('#pin').getAttribute('class')).includes('dragging'), 2000);
+  const textBoundsAfterDrag = await pinBoundsByTitle('text pin');
+  assert(textBoundsAfterDrag.x === textBoundsBeforeDrag.x && textBoundsAfterDrag.y === textBoundsBeforeDrag.y, 'ungrouped text pin does not move with the group');
+  log('pin group drag ok', { dx: 64, dy: 36 });
+
+  // Rotate and flip one grouped pin: both image pins follow, the text pin does not.
+  const imageTransformBeforeGroup = (await pinState(pinPage)).transform;
+  const gifTransformBeforeGroup = (await pinState(gifPage)).transform;
+  await revealToolbar(pinPage);
+  await pinPage.click('#rotateBtn');
+  await waitFor(async () => (await pinState(pinPage)).transform.rotation === (imageTransformBeforeGroup.rotation + 90) % 360, 3000);
+  await waitFor(async () => (await pinState(gifPage)).transform.rotation === (gifTransformBeforeGroup.rotation + 90) % 360, 3000);
+  await pinPage.keyboard.press('h');
+  await waitFor(async () => (await pinState(pinPage)).transform.flipH === !imageTransformBeforeGroup.flipH, 3000);
+  await waitFor(async () => (await pinState(gifPage)).transform.flipH === !gifTransformBeforeGroup.flipH, 3000);
+  const textTransformAfterGroup = (await pinState(textPage)).transform;
+  assert(textTransformAfterGroup.rotation === 0 && textTransformAfterGroup.flipH === false && textTransformAfterGroup.flipV === false, 'group transforms leave ungrouped pins unchanged');
+  log('pin group rotate and flip ok');
+
+  // Close all pins in the group.
+  await revealToolbar(gifPage);
+  await gifPage.click('#groupBtn');
+  await gifPage.waitForSelector('#groupPanel:not([hidden])', { timeout: 3000 });
+  const groupImageClosed = pinPage.waitForEvent('close', { timeout: 5000 });
+  const groupGifClosed = gifPage.waitForEvent('close', { timeout: 5000 });
+  try {
+    await gifPage.click('[data-group-action="close"]', { timeout: 2000 });
+  } catch { /* the window may close before the click resolves */ }
+  await Promise.all([groupImageClosed, groupGifClosed]);
+  const textStillOpen = await textPage.evaluate(() => document.getElementById('pinText').textContent.includes('Pinloom text pin'));
+  assert(textStillOpen, 'closing a pin group leaves ungrouped pins open');
+  log('pin group close ok');
 
   await app.close();
   app = null;

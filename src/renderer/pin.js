@@ -2,26 +2,42 @@
   'use strict';
 
   const api = window.pinloomPin;
+  const PinContent = window.PinloomPinContent;
   const $ = (id) => document.getElementById(id);
 
   const pinEl = $('pin');
+  const mediaEl = $('pinMedia');
   const imageEl = $('pinImage');
   const colorEl = $('pinColor');
   const colorLabelEl = $('pinColorLabel');
+  const textEl = $('pinText');
+  const richEl = $('pinRich');
   const toolbarEl = $('pinToolbar');
   const opacityRange = $('opacityRange');
   const opacityValue = $('opacityValue');
+  const transformSep = $('transformSep');
+  const rotateBtn = $('rotateBtn');
+  const flipHBtn = $('flipHBtn');
+  const flipVBtn = $('flipVBtn');
+  const groupBtn = $('groupBtn');
+  const groupBadge = $('groupBadge');
+  const groupPanel = $('groupPanel');
+  const groupList = $('groupList');
+  const groupHint = $('groupHint');
   const closeBtn = $('closeBtn');
   const tipEl = document.querySelector('.pin-tip');
   const errorEl = $('pinError');
   const errorTextEl = $('pinErrorText');
   const errorCloseBtn = $('pinErrorClose');
   const handles = Array.from(document.querySelectorAll('.pin-handle'));
+  const transformButtons = [rotateBtn, flipHBtn, flipVBtn];
 
   let state = null;
   let drag = null;
   let resize = null;
   let ready = false;
+  let groupInfo = null;
+  let groupPanelOpen = false;
 
   bindBaseEvents();
   boot();
@@ -30,26 +46,82 @@
     try {
       state = await api.getState();
       if (!state || !state.kind) throw new Error('This pin is no longer available.');
-      if (state.kind === 'color') {
-        imageEl.hidden = true;
-        colorEl.hidden = false;
-        colorEl.style.backgroundColor = state.color;
-        colorEl.style.color = state.textColor || '#ffffff';
-        colorLabelEl.textContent = state.label || state.color;
-        document.title = `Pinloom — ${state.color}`;
-      } else {
-        if (!state.imageDataUrl) throw new Error('This pin is no longer available.');
-        colorEl.hidden = true;
-        imageEl.src = state.imageDataUrl;
-        await imageEl.decode();
-      }
+      await applyContent(state);
       const percent = clampPercent(state.opacity * 100);
       applyOpacity(percent, false);
+      applyGroupMeta(state);
+      applyTransform(state.transform || defaultTransform());
       ready = true;
     } catch (error) {
       console.error(error);
       showError('Could not load this pin. Press Esc to close.');
     }
+  }
+
+  async function applyContent(nextState) {
+    const kind = nextState.kind;
+    pinEl.classList.add(`kind-${kind}`);
+    if (tipEl) {
+      tipEl.textContent = kind === 'image' || kind === 'gif'
+        ? 'Drag to move · Scroll to zoom · R rotate · H / V flip'
+        : 'Drag to move · Wheel to zoom';
+    }
+    if (kind === 'color') {
+      mediaEl.hidden = true;
+      textEl.hidden = true;
+      richEl.hidden = true;
+      colorEl.hidden = false;
+      imageEl.hidden = true;
+      colorEl.style.backgroundColor = nextState.color;
+      colorEl.style.color = nextState.textColor || '#ffffff';
+      colorLabelEl.textContent = nextState.label || nextState.color;
+      document.title = `Pinloom — ${nextState.color}`;
+      setTransformControlsVisible(false);
+      return;
+    }
+    if (kind === 'text') {
+      mediaEl.hidden = true;
+      colorEl.hidden = true;
+      richEl.hidden = true;
+      textEl.hidden = false;
+      imageEl.hidden = true;
+      textEl.textContent = nextState.text || '';
+      document.title = PinContent.makePinTitle('text', nextState.text || '');
+      setTransformControlsVisible(false);
+      return;
+    }
+    if (kind === 'html') {
+      mediaEl.hidden = true;
+      colorEl.hidden = true;
+      textEl.hidden = true;
+      richEl.hidden = false;
+      imageEl.hidden = true;
+      richEl.innerHTML = PinContent.sanitizeRichText(nextState.html || '');
+      document.title = PinContent.makePinTitle('html', PinContent.htmlToText(nextState.html || ''));
+      setTransformControlsVisible(false);
+      return;
+    }
+    if (!nextState.imageDataUrl) throw new Error('This pin is no longer available.');
+    colorEl.hidden = true;
+    textEl.hidden = true;
+    richEl.hidden = true;
+    mediaEl.hidden = false;
+    imageEl.hidden = false;
+    imageEl.src = nextState.imageDataUrl;
+    await imageEl.decode();
+    document.title = kind === 'gif'
+      ? (nextState.animated ? `Pinloom — Animated GIF (${nextState.frames} frames)` : 'Pinloom — GIF pin')
+      : 'Pinloom — Image pin';
+    setTransformControlsVisible(true);
+  }
+
+  function setTransformControlsVisible(visible) {
+    transformSep.hidden = !visible;
+    for (const button of transformButtons) button.hidden = !visible;
+  }
+
+  function canTransform() {
+    return Boolean(ready && state && (state.kind === 'image' || state.kind === 'gif'));
   }
 
   function clampPercent(value) {
@@ -60,18 +132,196 @@
 
   function applyOpacity(percent, notify = true) {
     const value = clampPercent(percent);
-    imageEl.style.opacity = String(value / 100);
-    colorEl.style.opacity = String(value / 100);
+    const ratio = String(value / 100);
+    mediaEl.style.opacity = ratio;
+    colorEl.style.opacity = ratio;
+    textEl.style.opacity = ratio;
+    richEl.style.opacity = ratio;
     opacityRange.value = String(value);
     opacityValue.textContent = `${value}%`;
     if (state) state.opacity = value / 100;
     if (notify) api.setOpacity(value / 100);
   }
 
+  // ---------------------------------------------------------------------------
+  // Rotate, flip and group metadata
+  // ---------------------------------------------------------------------------
+
+  function defaultTransform() {
+    return { rotation: 0, flipH: false, flipV: false };
+  }
+
+  function normalizeTransform(input) {
+    const source = input && typeof input === 'object' ? input : {};
+    const numeric = Number(source.rotation);
+    const steps = Number.isFinite(numeric) ? Math.round(numeric / 90) : 0;
+    return {
+      rotation: ((steps * 90) % 360 + 360) % 360,
+      flipH: Boolean(source.flipH),
+      flipV: Boolean(source.flipV)
+    };
+  }
+
+  function applyTransform(next) {
+    if (!state) return;
+    state.transform = normalizeTransform(next);
+    layoutMedia();
+  }
+
+  function layoutMedia() {
+    if (!state || (state.kind !== 'image' && state.kind !== 'gif')) return;
+    const transform = state.transform || defaultTransform();
+    const quarterTurn = transform.rotation === 90 || transform.rotation === 270;
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    mediaEl.style.width = `${quarterTurn ? height : width}px`;
+    mediaEl.style.height = `${quarterTurn ? width : height}px`;
+    mediaEl.style.transform = `translate(-50%, -50%) rotate(${transform.rotation}deg) scaleX(${transform.flipH ? -1 : 1}) scaleY(${transform.flipV ? -1 : 1})`;
+  }
+
+  async function rotateBy(direction) {
+    if (!canTransform()) return;
+    try {
+      const result = await api.rotate(direction);
+      if (result && result.ok && result.transform) applyTransform(result.transform);
+    } catch (error) {
+      console.error('Could not rotate the pin:', error);
+    }
+  }
+
+  async function flip(axis) {
+    if (!canTransform()) return;
+    try {
+      const result = await api.flip(axis);
+      if (result && result.ok && result.transform) applyTransform(result.transform);
+    } catch (error) {
+      console.error('Could not flip the pin:', error);
+    }
+  }
+
+  function applyGroupMeta(meta) {
+    if (!state) return;
+    const source = meta && typeof meta === 'object' ? meta : {};
+    state.groupId = source.groupId || null;
+    state.groupLabel = source.groupLabel || '';
+    state.groupBadge = source.groupBadge || '';
+    state.groupCount = Number(source.groupCount) || 0;
+    groupBadge.hidden = !state.groupBadge;
+    groupBadge.textContent = state.groupBadge;
+    groupBtn.setAttribute('aria-expanded', groupPanelOpen ? 'true' : 'false');
+    groupBtn.title = state.groupLabel ? `Pin groups — in ${state.groupLabel}` : 'Pin groups (G)';
+    groupBtn.setAttribute('aria-label', state.groupLabel ? `Pin groups, in ${state.groupLabel}` : 'Pin groups');
+  }
+
+  function applyGroupResponse(info) {
+    if (!info) return;
+    const groups = Array.isArray(info.groups) ? info.groups : [];
+    const own = groups.find((group) => group.id === (info.groupId || null));
+    applyGroupMeta({
+      groupId: info.groupId || null,
+      groupLabel: info.groupLabel || '',
+      groupBadge: info.groupBadge || '',
+      groupCount: own ? own.count : 0
+    });
+    groupInfo = { groupId: state.groupId, groups };
+  }
+
+  async function refreshGroups() {
+    if (!ready) return;
+    try {
+      const info = await api.getGroupInfo();
+      if (info && info.ok) {
+        applyGroupResponse(info);
+        if (groupPanelOpen) renderGroupPanel();
+      }
+    } catch (error) {
+      console.error('Could not read pin groups:', error);
+    }
+  }
+
+  function openGroupPanel() {
+    if (!ready) return;
+    groupPanelOpen = true;
+    pinEl.classList.add('group-open');
+    groupPanel.hidden = false;
+    groupBtn.setAttribute('aria-expanded', 'true');
+    renderGroupPanel();
+    refreshGroups();
+  }
+
+  function closeGroupPanel() {
+    if (!groupPanelOpen) return;
+    groupPanelOpen = false;
+    pinEl.classList.remove('group-open');
+    groupPanel.hidden = true;
+    groupBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleGroupPanel() {
+    if (groupPanelOpen) closeGroupPanel();
+    else openGroupPanel();
+  }
+
+  function renderGroupPanel() {
+    groupList.textContent = '';
+    const info = groupInfo || { groupId: state.groupId, groups: [] };
+    const groups = Array.isArray(info.groups) ? info.groups : [];
+    const titleEl = groupPanel.querySelector('.group-panel-title');
+    if (titleEl) titleEl.textContent = state.groupLabel ? `Pin groups · ${state.groupLabel}` : 'Pin groups';
+
+    const addOption = (label, dataset, action, className = 'group-option') => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = className;
+      button.textContent = label;
+      for (const [key, value] of Object.entries(dataset)) button.dataset[key] = value;
+      button.addEventListener('click', action);
+      groupList.appendChild(button);
+      return button;
+    };
+
+    if (!state.groupId) {
+      addOption('New group', { groupAction: 'new' }, () => chooseGroup('new'));
+    } else {
+      addOption(`Leave ${state.groupLabel || 'group'}`, { groupAction: 'leave' }, () => chooseGroup('leave'));
+    }
+    for (const group of groups) {
+      if (group.id === state.groupId) continue;
+      addOption(`Join ${group.label} (${group.count})`, { groupAction: 'join', groupId: group.id }, () => chooseGroup('join', group.id));
+    }
+    if (state.groupId) {
+      addOption('Close all pins in group', { groupAction: 'close' }, () => {
+        closeGroupPanel();
+        api.closeGroup();
+      }, 'group-option group-danger');
+    }
+    groupHint.textContent = state.groupId
+      ? `Moves apply to all ${state.groupCount || 1} pins in ${state.groupLabel || 'this group'}. Rotate and flip affect image pins in the group.`
+      : 'Group pins so they move together. Rotate and flip also apply to grouped image pins.';
+  }
+
+  async function chooseGroup(action, groupId = null) {
+    try {
+      const result = await api.setGroup({ action, groupId });
+      if (result && result.ok) {
+        applyGroupResponse(result);
+        closeGroupPanel();
+      } else if (result && result.error) {
+        console.error('Pin group change failed:', result.error);
+      }
+    } catch (error) {
+      console.error('Pin group change failed:', error);
+    }
+  }
+
   function showError(message) {
     if (tipEl) tipEl.hidden = true;
     toolbarEl.hidden = true;
+    groupPanel.hidden = true;
     colorEl.hidden = true;
+    textEl.hidden = true;
+    richEl.hidden = true;
+    mediaEl.hidden = true;
     imageEl.hidden = true;
     for (const handle of handles) handle.hidden = true;
     errorTextEl.textContent = message;
@@ -84,7 +334,7 @@
 
   function onPinPointerDown(event) {
     if (!ready || !state || event.button !== 0) return;
-    if (event.target.closest('.pin-toolbar, .pin-handle, .pin-error')) return;
+    if (event.target.closest('.pin-toolbar, .pin-group-panel, .pin-handle, .pin-error')) return;
     event.preventDefault();
     if (drag || resize) return;
     drag = { pointerId: event.pointerId };
@@ -166,7 +416,24 @@
     window.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        api.close();
+        if (groupPanelOpen) closeGroupPanel();
+        else api.close();
+        return;
+      }
+      if (!ready || event.ctrlKey || event.metaKey || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === 'r' && canTransform()) {
+        event.preventDefault();
+        rotateBy(event.shiftKey ? -1 : 1);
+      } else if (key === 'h' && canTransform()) {
+        event.preventDefault();
+        flip('h');
+      } else if (key === 'v' && canTransform()) {
+        event.preventDefault();
+        flip('v');
+      } else if (key === 'g') {
+        event.preventDefault();
+        toggleGroupPanel();
       }
     });
 
@@ -187,11 +454,27 @@
     }
 
     opacityRange.addEventListener('input', () => applyOpacity(opacityRange.value, true));
+    rotateBtn.addEventListener('click', () => rotateBy(1));
+    flipHBtn.addEventListener('click', () => flip('h'));
+    flipVBtn.addEventListener('click', () => flip('v'));
+    groupBtn.addEventListener('click', () => toggleGroupPanel());
     closeBtn.addEventListener('click', () => api.close());
     errorCloseBtn.addEventListener('click', () => api.close());
 
+    window.addEventListener('pointerdown', (event) => {
+      if (!groupPanelOpen) return;
+      if (event.target.closest('#groupPanel, #groupBtn')) return;
+      closeGroupPanel();
+    }, true);
+
+    window.addEventListener('resize', layoutMedia);
+
     window.addEventListener('wheel', (event) => {
       if (!ready) return;
+      if (state && (state.kind === 'text' || state.kind === 'html')) {
+        const scroller = state.kind === 'text' ? textEl : richEl;
+        if (scroller && scroller.scrollHeight > scroller.clientHeight + 1) return;
+      }
       event.preventDefault();
       const delta = normalizeWheelDelta(event);
       if (delta) api.zoom(delta);
@@ -204,5 +487,12 @@
 
     imageEl.addEventListener('dragstart', (event) => event.preventDefault());
     pinEl.addEventListener('contextmenu', (event) => event.preventDefault());
+
+    api.onTransform((transform) => {
+      if (state) applyTransform(transform);
+    });
+    api.onGroupsChanged(() => {
+      refreshGroups();
+    });
   }
 })();

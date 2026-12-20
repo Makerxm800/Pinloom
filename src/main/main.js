@@ -38,6 +38,8 @@ const { describeCaptureError, describeHotkeyError } = require('./capture-errors'
 const { UpdateService, RELEASES_PAGE_URL } = require('./updater');
 const Color = require('../shared/color');
 const Geo = require('../shared/geometry');
+const PinContent = require('../shared/pin-content');
+const PinGroups = require('../shared/pin-groups');
 
 const APP_ID = 'com.makerxm800.pinloom';
 const ROOT_DIR = path.join(__dirname, '..', '..');
@@ -194,56 +196,78 @@ async function writeClipboardPng(png) {
   await clipboard.write([new ClipboardItem({ 'image/png': blob })]);
 }
 
-async function readClipboardImage() {
+async function clipboardItemBuffer(item, type) {
   try {
-    const items = await clipboard.read();
-    for (const item of items || []) {
-      const types = item && Array.isArray(item.types) ? item.types : [];
-      const type = types.find((entry) => entry === 'image/png')
-        || types.find((entry) => typeof entry === 'string' && entry.startsWith('image/'));
-      if (!type) continue;
-      const payload = await item.getType(type);
-      let buffer = null;
-      if (payload && typeof payload.arrayBuffer === 'function') {
-        buffer = Buffer.from(await payload.arrayBuffer());
-      } else if (payload instanceof Uint8Array) {
-        buffer = Buffer.from(payload);
-      } else if (payload && payload.type === 'Buffer' && Array.isArray(payload.data)) {
-        buffer = Buffer.from(payload.data);
-      } else if (typeof payload === 'string') {
-        buffer = Buffer.from(payload.replace(/^data:[^,]+,/, ''), 'base64');
-      }
-      if (!buffer || !buffer.length) continue;
-      const image = nativeImage.createFromBuffer(buffer);
-      if (image && !image.isEmpty()) return image;
+    const payload = await item.getType(type);
+    let buffer = null;
+    if (payload && typeof payload.arrayBuffer === 'function') {
+      buffer = Buffer.from(await payload.arrayBuffer());
+    } else if (payload instanceof Uint8Array) {
+      buffer = Buffer.from(payload);
+    } else if (payload && payload.type === 'Buffer' && Array.isArray(payload.data)) {
+      buffer = Buffer.from(payload.data);
+    } else if (typeof payload === 'string') {
+      buffer = Buffer.from(payload.replace(/^data:[^,]+,/, ''), 'base64');
     }
-  } catch (error) {
-    console.warn('[Pinloom] Could not read an image from the clipboard:', error.message);
-  }
-  return null;
-}
-
-async function readClipboardText() {
-  try {
-    const value = await clipboard.readText();
-    return typeof value === 'string' ? value : '';
+    return buffer && buffer.length ? buffer : null;
   } catch {
-    return '';
+    return null;
   }
 }
 
-async function readClipboardHtml() {
+async function clipboardItemText(item, type) {
   try {
-    const items = await clipboard.read();
-    for (const item of items || []) {
-      const types = item && Array.isArray(item.types) ? item.types : [];
-      if (!types.includes('text/html')) continue;
-      const payload = await item.getType('text/html');
-      if (payload && typeof payload.text === 'function') return await payload.text();
-      if (typeof payload === 'string') return payload;
-    }
-  } catch { /* no rich text */ }
+    const payload = await item.getType(type);
+    if (payload && typeof payload.text === 'function') return await payload.text();
+    if (typeof payload === 'string') return payload;
+  } catch { /* type not readable */ }
   return '';
+}
+
+/**
+ * Read all supported clipboard payloads in one pass: raw GIF bytes, a static
+ * image, HTML rich text and plain text. OS clipboards differ in which image
+ * types they expose, so any image payload with GIF bytes counts as a GIF.
+ */
+async function readClipboardPayload() {
+  const payload = { gif: null, image: null, html: '', text: '' };
+  let items = [];
+  try {
+    items = await clipboard.read();
+  } catch (error) {
+    console.warn('[Pinloom] Could not read the clipboard:', error.message);
+  }
+  for (const item of items || []) {
+    const types = item && Array.isArray(item.types) ? item.types : [];
+    if (!types.length) continue;
+    const gifType = types.find((entry) => entry === 'image/gif');
+    if (gifType && !payload.gif) {
+      const buffer = await clipboardItemBuffer(item, gifType);
+      if (buffer && PinContent.parseGifInfo(buffer)) payload.gif = buffer;
+    }
+    if (!payload.gif) {
+      const imageType = types.find((entry) => entry === 'image/png')
+        || types.find((entry) => typeof entry === 'string' && entry.startsWith('image/'));
+      if (imageType) {
+        const buffer = await clipboardItemBuffer(item, imageType);
+        if (buffer && PinContent.parseGifInfo(buffer)) {
+          payload.gif = buffer;
+        } else if (buffer && !payload.image) {
+          const image = nativeImage.createFromBuffer(buffer);
+          if (image && !image.isEmpty()) payload.image = image;
+        }
+      }
+    }
+    if (!payload.html && types.includes('text/html')) payload.html = await clipboardItemText(item, 'text/html');
+    if (!payload.text && types.includes('text/plain')) payload.text = await clipboardItemText(item, 'text/plain');
+  }
+  if (!payload.text) {
+    try {
+      const value = await clipboard.readText();
+      if (typeof value === 'string') payload.text = value;
+    } catch { /* no plain text */ }
+  }
+  return payload;
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -279,6 +303,7 @@ function main() {
   const pinByWebContentsId = new Map();
   let pinCounter = 0;
   let pinCascade = 0;
+  let pinGroupCounter = 0;
 
   // ---------------------------------------------------------------------------
   // Settings and UI info
@@ -1125,12 +1150,17 @@ function main() {
       cascadeIndex
     });
 
+    const backgroundColor = content.kind === 'color'
+      ? content.color
+      : content.kind === 'text' || content.kind === 'html'
+        ? '#ffffff'
+        : '#10131c';
     const id = `pin-${++pinCounter}`;
     const win = new BrowserWindow({
       ...bounds,
       frame: false,
       transparent: false,
-      backgroundColor: content.kind === 'color' ? content.color : '#10131c',
+      backgroundColor,
       resizable: true,
       movable: true,
       minimizable: false,
@@ -1165,10 +1195,13 @@ function main() {
       id,
       wcId,
       win,
+      baseAspect: aspect,
       aspect,
       opacity: 1,
       content,
       source,
+      groupId: null,
+      transform: { rotation: 0, flipH: false, flipV: false },
       track: null,
       closed: false
     };
@@ -1185,6 +1218,7 @@ function main() {
       stopPinTracking(pin);
       pins.delete(id);
       pinByWebContentsId.delete(wcId);
+      broadcastGroupsChanged();
     });
     win.loadFile(path.join(RENDERER_DIR, 'pin.html')).catch((error) => {
       console.error('[Pinloom] Could not load pin window:', error);
@@ -1196,9 +1230,105 @@ function main() {
     const size = image.getSize();
     if (!size.width || !size.height) throw new Error('The image has no size.');
     return createPinWindow(
-      { kind: 'image', imageDataUrl: image.toDataURL() },
+      { kind: 'image', imageDataUrl: image.toDataURL(), width: size.width, height: size.height },
       { desired, aspect: size.width / size.height, title: 'Pinloom — Image pin', source }
     );
+  }
+
+  function createPinFromGif(buffer, { source = 'clipboard' } = {}) {
+    const info = PinContent.parseGifInfo(buffer);
+    if (!info) throw new Error('The GIF data could not be read.');
+    const title = info.animated
+      ? `Pinloom — Animated GIF (${info.frames} frames)`
+      : 'Pinloom — GIF pin';
+    return createPinWindow(
+      {
+        kind: 'gif',
+        imageDataUrl: `data:image/gif;base64,${buffer.toString('base64')}`,
+        width: info.width,
+        height: info.height,
+        frames: info.frames,
+        animated: info.animated
+      },
+      { desired: null, aspect: info.width / info.height, title, source }
+    );
+  }
+
+  function centeredPinDesired(width, height) {
+    const cursor = screen.getCursorScreenPoint();
+    const workArea = screen.getDisplayNearestPoint(cursor).workArea;
+    const safeWidth = Math.round(Math.min(width, Math.max(160, workArea.width - 40)));
+    const safeHeight = Math.round(Math.min(height, Math.max(84, workArea.height - 40)));
+    const offset = (pinCascade % 8) * 24;
+    return {
+      x: Math.round(workArea.x + (workArea.width - safeWidth) / 2 + offset),
+      y: Math.round(workArea.y + (workArea.height - safeHeight) / 2 + offset),
+      width: safeWidth,
+      height: safeHeight
+    };
+  }
+
+  function createPinFromText(rawText, { source = 'clipboard' } = {}) {
+    const text = PinContent.normalizeTextPin(rawText);
+    if (!text) throw new Error('The text is empty.');
+    const size = PinContent.estimateTextPinSize(text, 'text');
+    const desired = centeredPinDesired(size.width, size.height);
+    return createPinWindow(
+      { kind: 'text', text },
+      {
+        desired,
+        aspect: desired.width / desired.height,
+        title: PinContent.makePinTitle('text', text),
+        source
+      }
+    );
+  }
+
+  function createPinFromHtml(rawHtml, fallbackText = '', { source = 'clipboard' } = {}) {
+    const html = PinContent.sanitizeRichText(rawHtml);
+    if (!PinContent.hasRichTextContent(html)) return createPinFromText(fallbackText, { source });
+    const preview = PinContent.htmlToText(html) || fallbackText;
+    const size = PinContent.estimateTextPinSize(preview, 'html');
+    const desired = centeredPinDesired(size.width, size.height);
+    return createPinWindow(
+      { kind: 'html', html },
+      {
+        desired,
+        aspect: desired.width / desired.height,
+        title: PinContent.makePinTitle('html', preview),
+        source
+      }
+    );
+  }
+
+  function addHistoryForImage(image, png) {
+    if (!historyReady || !historyStore) return;
+    try {
+      addHistoryEntry(image, png);
+    } catch (error) {
+      console.warn('[Pinloom] Image was pinned but not added to history:', error.message);
+    }
+  }
+
+  function createPinFromFile(filePath) {
+    const resolved = path.resolve(filePath);
+    let stat;
+    try {
+      stat = fs.statSync(resolved);
+    } catch {
+      return false;
+    }
+    if (!stat.isFile() || stat.size > 64 * 1024 * 1024) return false;
+    const buffer = fs.readFileSync(resolved);
+    if (PinContent.parseGifInfo(buffer)) {
+      createPinFromGif(buffer, { source: 'clipboard' });
+      return true;
+    }
+    const image = nativeImage.createFromBuffer(buffer);
+    if (!image || image.isEmpty()) return false;
+    createPinFromImage(image, { desired: null, source: 'clipboard' });
+    addHistoryForImage(image, image.toPNG());
+    return true;
   }
 
   function createColorSwatchPin(parsed, rawLabel) {
@@ -1226,72 +1356,229 @@ function main() {
 
   async function pasteClipboard() {
     if (captureSession || captureStarting) return;
-    const clipboardImage = await readClipboardImage();
-
-    if (clipboardImage) {
+    const payload = await readClipboardPayload();
+    const text = payload.text.trim();
+    const parsed = text ? Color.parseColor(text) : null;
+    const filePath = text ? PinContent.parseFilePathInput(text) : null;
+    let isImagePath = false;
+    if (filePath) {
       try {
-        const png = clipboardImage.toPNG();
-        createPinFromImage(clipboardImage, { desired: null, source: 'clipboard' });
-        if (historyReady && historyStore) {
-          try {
-            addHistoryEntry(clipboardImage, png);
-          } catch (error) {
-            console.warn('[Pinloom] Clipboard image was pinned but not added to history:', error.message);
-          }
-        }
+        isImagePath = fs.statSync(path.resolve(filePath)).isFile();
+      } catch {
+        isImagePath = false;
+      }
+    }
+    const hasRichText = payload.html ? PinContent.hasRichTextContent(payload.html) : false;
+    const kind = PinContent.planPaste({
+      hasGif: Boolean(payload.gif),
+      hasImage: Boolean(payload.image),
+      isColor: Boolean(parsed),
+      isImagePath,
+      hasRichText,
+      hasText: Boolean(text)
+    });
+    const showPasteError = async (message, error) => {
+      await showMessageBox({
+        type: 'error',
+        title: 'Paste clipboard',
+        message,
+        detail: error && error.message ? error.message : String(error || '')
+      });
+    };
+
+    if (kind === 'gif') {
+      try {
+        createPinFromGif(payload.gif);
       } catch (error) {
-        await showMessageBox({
-          type: 'error',
-          title: 'Paste clipboard',
-          message: 'Could not pin the clipboard image.',
-          detail: error.message
-        });
+        await showPasteError('Could not pin the GIF.', error);
       }
       return;
     }
 
-    const text = (await readClipboardText()).trim();
-    if (text) {
-      const parsed = Color.parseColor(text);
-      if (parsed) {
-        try {
-          createColorSwatchPin(parsed, text);
-        } catch (error) {
+    if (kind === 'image') {
+      try {
+        const image = payload.image;
+        const png = image.toPNG();
+        createPinFromImage(image, { desired: null, source: 'clipboard' });
+        addHistoryForImage(image, png);
+      } catch (error) {
+        await showPasteError('Could not pin the clipboard image.', error);
+      }
+      return;
+    }
+
+    if (kind === 'color') {
+      try {
+        createColorSwatchPin(parsed, text);
+      } catch (error) {
+        await showPasteError('Could not pin the colour swatch.', error);
+      }
+      return;
+    }
+
+    if (kind === 'path') {
+      try {
+        if (!createPinFromFile(filePath)) {
           await showMessageBox({
             type: 'error',
             title: 'Paste clipboard',
-            message: 'Could not pin the colour swatch.',
-            detail: error.message
+            message: 'Could not pin that image file.',
+            detail: filePath
           });
         }
-        return;
+      } catch (error) {
+        await showPasteError('Could not pin that image file.', error);
       }
-      await showMessageBox({
-        type: 'info',
-        title: 'Paste clipboard',
-        message: 'Pinloom can pin images and colour values from the clipboard.',
-        detail: 'That text is not a colour value. Use #ff5c8a, rgb(255, 92, 138) or hsl(343, 100%, 68%). Text and rich-text pins are planned for a later phase.'
-      });
       return;
     }
 
-    const hasRichText = Boolean((await readClipboardHtml()).trim());
+    if (kind === 'html') {
+      try {
+        createPinFromHtml(payload.html, payload.text);
+      } catch (error) {
+        await showPasteError('Could not pin the rich text.', error);
+      }
+      return;
+    }
+
+    if (kind === 'text') {
+      try {
+        createPinFromText(payload.text);
+      } catch (error) {
+        await showPasteError('Could not pin the text.', error);
+      }
+      return;
+    }
+
     await showMessageBox({
       type: 'info',
       title: 'Paste clipboard',
       message: 'Nothing to pin from the clipboard.',
-      detail: hasRichText
-        ? 'Rich-text pins are planned for a later phase. Copy an image or a colour value for now.'
-        : 'Copy an image or a colour value first.'
+      detail: 'Copy an image, a GIF, text, rich text, a colour value, or the path of a local image file first.'
     });
+  }
+
+  function getPinState(pin) {
+    const members = pin.groupId ? PinGroups.groupMembers(pins.values(), pin) : [pin];
+    return {
+      id: pin.id,
+      ...pin.content,
+      opacity: pin.opacity,
+      transform: { ...pin.transform },
+      groupId: pin.groupId || null,
+      groupLabel: PinGroups.groupLabel(pin.groupId),
+      groupBadge: PinGroups.groupBadge(pin.groupId),
+      groupCount: pin.groupId ? members.length : 0
+    };
+  }
+
+  function getPinGroupInfo(pin) {
+    return {
+      groupId: pin.groupId || null,
+      groupLabel: PinGroups.groupLabel(pin.groupId),
+      groupBadge: PinGroups.groupBadge(pin.groupId),
+      groups: PinGroups.summarizeGroups(pins.values())
+    };
+  }
+
+  function broadcastGroupsChanged() {
+    for (const p of pins.values()) {
+      if (p.closed || p.win.isDestroyed()) continue;
+      try {
+        p.win.webContents.send('pin:groups-changed');
+      } catch { /* window is closing */ }
+    }
+  }
+
+  function pinCanTransform(pin) {
+    return Boolean(pin && pin.content && (pin.content.kind === 'image' || pin.content.kind === 'gif'));
+  }
+
+  function pushPinTransform(pin) {
+    if (!pin || pin.closed || pin.win.isDestroyed()) return;
+    try {
+      pin.win.webContents.send('pin:transform', { ...pin.transform });
+    } catch { /* window is closing */ }
+  }
+
+  function updatePinAspect(pin) {
+    pin.aspect = Geo.rotatedAspect(pin.baseAspect, pin.transform.rotation);
+    try {
+      pin.win.setAspectRatio(pin.aspect);
+    } catch { /* optional on some window managers */ }
+  }
+
+  function rotatePin(pin, direction = 1) {
+    if (!pin || pin.closed || pin.win.isDestroyed()) return null;
+    const step = Number(direction) < 0 ? -1 : 1;
+    const members = PinGroups.groupMembers(pins.values(), pin).filter(pinCanTransform);
+    for (const member of members) {
+      if (member.closed || member.win.isDestroyed()) continue;
+      stopPinTracking(member);
+      member.transform.rotation = Geo.nextRotation(member.transform.rotation, step);
+      updatePinAspect(member);
+      try {
+        const bounds = member.win.getBounds();
+        const workArea = screen.getDisplayMatching(bounds).workArea;
+        const next = Geo.rotatePinBounds({ bounds, rotation: 90, workArea });
+        if (pinBoundsChanged(next, bounds)) member.win.setBounds(next);
+      } catch (error) {
+        console.error('[Pinloom] Pin rotate failed:', error);
+      }
+      pushPinTransform(member);
+    }
+    return { ...pin.transform };
+  }
+
+  function flipPin(pin, axis) {
+    if (!pin || pin.closed || pin.win.isDestroyed()) return null;
+    if (axis !== 'h' && axis !== 'v') return { ...pin.transform };
+    const members = PinGroups.groupMembers(pins.values(), pin).filter(pinCanTransform);
+    for (const member of members) {
+      if (member.closed || member.win.isDestroyed()) continue;
+      const flipped = Geo.flipAxis(member.transform, axis);
+      member.transform = { rotation: member.transform.rotation, flipH: flipped.flipH, flipV: flipped.flipV };
+      pushPinTransform(member);
+    }
+    return { ...pin.transform };
+  }
+
+  function setPinGroup(pin, action, requestedGroupId) {
+    if (!pin || pin.closed || pin.win.isDestroyed()) return { ok: false, error: 'This pin is no longer available.' };
+    if (action === 'leave') {
+      pin.groupId = null;
+    } else if (action === 'new') {
+      pinGroupCounter += 1;
+      pin.groupId = `g${pinGroupCounter}`;
+    } else if (action === 'join') {
+      const exists = PinGroups.summarizeGroups(pins.values()).some((group) => group.id === requestedGroupId);
+      if (!exists) return { ok: false, error: 'That pin group no longer exists.' };
+      pin.groupId = requestedGroupId;
+    } else {
+      return { ok: false, error: 'Unknown pin group action.' };
+    }
+    broadcastGroupsChanged();
+    return { ok: true, ...getPinGroupInfo(pin) };
+  }
+
+  function closePinGroup(pin) {
+    if (!pin || pin.closed || pin.win.isDestroyed() || !pin.groupId) return false;
+    const members = PinGroups.groupMembers(pins.values(), pin);
+    for (const member of members) {
+      if (member.closed || member.win.isDestroyed()) continue;
+      member.win.close();
+    }
+    return true;
   }
 
   function startPinDrag(pin) {
     if (!pin || pin.closed || pin.win.isDestroyed()) return false;
     stopPinTracking(pin);
-    const startBounds = pin.win.getBounds();
+    const items = PinGroups.groupMembers(pins.values(), pin)
+      .filter((member) => member && !member.closed && !member.win.isDestroyed())
+      .map((member) => ({ pin: member, startBounds: member.win.getBounds() }));
     const startCursor = screen.getCursorScreenPoint();
-    const track = { type: 'drag', startBounds, startCursor, timer: null };
+    const track = { type: 'drag', startCursor, items, timer: null };
     track.timer = setInterval(() => {
       if (pin.closed || pin.track !== track || pin.win.isDestroyed()) {
         stopPinTracking(pin);
@@ -1302,8 +1589,11 @@ function main() {
         const dx = cursor.x - startCursor.x;
         const dy = cursor.y - startCursor.y;
         if (!dx && !dy) return;
-        const next = { x: startBounds.x + dx, y: startBounds.y + dy, width: startBounds.width, height: startBounds.height };
-        if (pinBoundsChanged(next, pin.win.getBounds())) pin.win.setBounds(next);
+        for (const item of items) {
+          if (item.pin.closed || item.pin.win.isDestroyed()) continue;
+          const next = Geo.translateBounds(item.startBounds, dx, dy);
+          if (pinBoundsChanged(next, item.pin.win.getBounds())) item.pin.win.setBounds(next);
+        }
       } catch (error) {
         console.error('[Pinloom] Pin drag failed:', error);
         stopPinTracking(pin);
@@ -1707,8 +1997,32 @@ function main() {
     // Pins.
     ipcMain.handle('pin:get-state', (event) => {
       const pin = getPinForSender(event.sender);
-      if (!pin) return null;
-      return { id: pin.id, ...pin.content, opacity: pin.opacity };
+      return pin ? getPinState(pin) : null;
+    });
+    ipcMain.handle('pin:group-info', (event) => {
+      const pin = getPinForSender(event.sender);
+      if (!pin) return { ok: false, error: 'This pin is no longer available.' };
+      return { ok: true, ...getPinGroupInfo(pin) };
+    });
+    ipcMain.handle('pin:group-set', (event, payload) => {
+      const pin = getPinForSender(event.sender);
+      if (!pin) return { ok: false, error: 'This pin is no longer available.' };
+      const data = payload && typeof payload === 'object' ? payload : {};
+      return setPinGroup(pin, data.action, data.groupId);
+    });
+    ipcMain.handle('pin:group-close', (event) => {
+      const pin = getPinForSender(event.sender);
+      return { ok: closePinGroup(pin) };
+    });
+    ipcMain.handle('pin:rotate', (event, direction) => {
+      const pin = getPinForSender(event.sender);
+      const transform = rotatePin(pin, direction);
+      return { ok: Boolean(transform), transform };
+    });
+    ipcMain.handle('pin:flip', (event, axis) => {
+      const pin = getPinForSender(event.sender);
+      const transform = flipPin(pin, axis);
+      return { ok: Boolean(transform), transform };
     });
     ipcMain.handle('pin:drag-start', (event) => {
       const pin = getPinForSender(event.sender);
