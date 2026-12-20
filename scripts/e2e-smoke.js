@@ -754,6 +754,49 @@ async function main() {
   assert(gifTransform.includes('rotate(90deg)') && gifTransform.includes('scaleX(-1)') && gifTransform.includes('scaleY(-1)'), `GIF pin media uses the rotate and flip transform (${gifTransform})`);
   log('rotate and flip ok', gifTransform);
 
+  // -------------------------------------------------------------------------
+  // Phase 4: thumbnail, click-through, hide/show (F3), repeat region (F4)
+  // -------------------------------------------------------------------------
+  const gifBoundsBeforeThumb = await pinBoundsByTitle('Animated GIF');
+  await revealToolbar(gifPage);
+  await gifPage.click('#thumbBtn');
+  await waitFor(async () => (await pinState(gifPage)).view.thumbnail === true, 3000);
+  const gifBoundsThumb = await pinBoundsByTitle('Animated GIF');
+  assert(Math.max(gifBoundsThumb.width, gifBoundsThumb.height) <= 144 && gifBoundsThumb.width < gifBoundsBeforeThumb.width, `thumbnail mode shrinks the pin (${JSON.stringify(gifBoundsThumb)})`);
+  await gifPage.keyboard.press('t');
+  await waitFor(async () => (await pinState(gifPage)).view.thumbnail === false, 3000);
+  const gifBoundsRestored = await pinBoundsByTitle('Animated GIF');
+  assert(Math.abs(gifBoundsRestored.width - gifBoundsBeforeThumb.width) <= 2 && Math.abs(gifBoundsRestored.height - gifBoundsBeforeThumb.height) <= 2, 'leaving thumbnail mode restores the pin size');
+  log('thumbnail mode ok', { thumb: [gifBoundsThumb.width, gifBoundsThumb.height] });
+
+  await revealToolbar(gifPage);
+  await gifPage.click('#throughBtn');
+  await waitFor(async () => (await pinState(gifPage)).view.clickThrough === true, 3000);
+  assert(((await gifPage.locator('#pin').getAttribute('class')) || '').includes('click-through'), 'click-through mode is shown on the pin');
+  await gifPage.evaluate(() => document.getElementById('throughBtn').click());
+  await waitFor(async () => (await pinState(gifPage)).view.clickThrough === false, 3000);
+  log('click-through mode ok');
+
+  sendKey('F3');
+  await waitFor(async () => app.evaluate(({ BrowserWindow }) => {
+    const windows = BrowserWindow.getAllWindows().filter((win) => win.getTitle().startsWith('Pinloom —') && !win.getTitle().includes('capture'));
+    return windows.length >= 3 && windows.every((win) => !win.isVisible());
+  }), 4000);
+  sendKey('F3');
+  await waitFor(async () => app.evaluate(({ BrowserWindow }) => {
+    const windows = BrowserWindow.getAllWindows().filter((win) => win.getTitle().startsWith('Pinloom —') && !win.getTitle().includes('capture'));
+    return windows.length >= 3 && windows.every((win) => win.isVisible());
+  }), 4000);
+  log('F3 hide and show all pins ok');
+
+  await app.evaluate(async ({ clipboard }) => { await clipboard.writeText('pinloom-repeat-marker'); });
+  sendKey('F4');
+  await waitFor(async () => app.evaluate(async ({ clipboard }) => {
+    const items = await clipboard.read();
+    return items.some((item) => Array.isArray(item.types) && item.types.includes('image/png'));
+  }), 6000);
+  log('F4 repeat last region ok');
+
   // Pin groups: group the GIF pin with the earlier image pin.
   await revealToolbar(gifPage);
   await gifPage.click('#groupBtn');
@@ -828,6 +871,71 @@ async function main() {
   const textStillOpen = await textPage.evaluate(() => document.getElementById('pinText').textContent.includes('Pinloom text pin'));
   assert(textStillOpen, 'closing a pin group leaves ungrouped pins open');
   log('pin group close ok');
+
+  // -------------------------------------------------------------------------
+  // Restore pins after a restart (only the text pin is still open)
+  // -------------------------------------------------------------------------
+  await revealToolbar(textPage);
+  await textPage.click('#thumbBtn');
+  await waitFor(async () => (await pinState(textPage)).view.thumbnail === true, 3000);
+  const textThumbBounds = await pinBoundsByTitle('text pin');
+  await textPage.evaluate(() => {
+    const range = document.getElementById('opacityRange');
+    range.value = '50';
+    range.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await waitFor(async () => Math.abs((await pinState(textPage)).opacity - 0.5) < 0.01, 3000);
+  await revealToolbar(textPage);
+  await textPage.click('#groupBtn');
+  await textPage.waitForSelector('#groupPanel:not([hidden])', { timeout: 3000 });
+  await textPage.click('[data-group-action="new"]');
+  const textGrouped = await waitFor(async () => {
+    const current = await pinState(textPage);
+    return current.groupId ? current : null;
+  }, 3000);
+  await new Promise((resolve) => setTimeout(resolve, 900));
+
+  await app.close();
+  app = null;
+
+  const relaunchArgs = [APP_PATH];
+  if (process.platform === 'linux') relaunchArgs.push('--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage');
+  app = await electron.launch({
+    executablePath: ELECTRON_BIN,
+    args: relaunchArgs,
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      DISPLAY,
+      HOME: process.env.PINLOOM_E2E_HOME || process.env.HOME || '/root',
+      XDG_RUNTIME_DIR: process.env.PINLOOM_E2E_XDG_RUNTIME_DIR || process.env.XDG_RUNTIME_DIR || '/tmp/pinloom-runtime',
+      PINLOOM_USER_DATA_DIR: USER_DATA_DIR,
+      PINLOOM_DEBUG: '0'
+    },
+    timeout: 45000
+  });
+  const restoredPage = await waitFor(async () => {
+    const pages = app.windows();
+    for (const page of pages) {
+      if (!page.url().includes('pin.html')) continue;
+      try {
+        const state = await page.evaluate(() => window.pinloomPin && window.pinloomPin.getState());
+        if (state && state.kind) return page;
+      } catch { /* page still loading */ }
+    }
+    return null;
+  }, 12000);
+  const restored = await restoredPage.evaluate(() => window.pinloomPin.getState());
+  assert(restored.kind === 'text' && restored.text.includes('Pinloom text pin'), 'the text pin is restored after a restart');
+  assert(Math.abs(restored.opacity - 0.5) < 0.01, `restored pin keeps its opacity (${restored.opacity})`);
+  assert(restored.view && restored.view.thumbnail === true, 'restored pin keeps thumbnail mode');
+  assert(restored.groupId === textGrouped.groupId && restored.groupBadge === textGrouped.groupBadge, `restored pin keeps its group (${restored.groupId})`);
+  const restoredBounds = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((candidate) => candidate && candidate.getTitle().toLowerCase().includes('text pin'));
+    return win ? win.getBounds() : null;
+  });
+  assert(restoredBounds && Math.abs(restoredBounds.width - textThumbBounds.width) <= 2 && Math.abs(restoredBounds.height - textThumbBounds.height) <= 2, `restored pin keeps its thumbnail bounds (${JSON.stringify(restoredBounds)})`);
+  log('restore pins after restart ok', { group: restored.groupId, opacity: restored.opacity });
 
   await app.close();
   app = null;

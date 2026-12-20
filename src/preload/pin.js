@@ -19,10 +19,18 @@ contextBridge.exposeInMainWorld('pinloomPin', {
   setOpacity: (value) => ipcRenderer.send('pin:opacity', value),
   rotate: (direction) => ipcRenderer.invoke('pin:rotate', direction),
   flip: (axis) => ipcRenderer.invoke('pin:flip', axis),
+  toggleThumbnail: () => ipcRenderer.invoke('pin:toggle-thumbnail'),
+  toggleClickThrough: () => ipcRenderer.invoke('pin:toggle-click-through'),
+  recognizeText: () => ipcRenderer.invoke('pin:ocr'),
+  scanCodes: () => ipcRenderer.invoke('pin:scan-codes'),
+  copyText: (text) => ipcRenderer.invoke('pin:copy-text', text),
+  pinText: (text) => ipcRenderer.invoke('pin:pin-text', text),
   getGroupInfo: () => ipcRenderer.invoke('pin:group-info'),
   setGroup: (payload) => ipcRenderer.invoke('pin:group-set', payload),
   closeGroup: () => ipcRenderer.invoke('pin:group-close'),
+  closeAll: () => ipcRenderer.send('pin:close-all'),
   onTransform: (callback) => subscribe('pin:transform', callback),
   onGroupsChanged: (callback) => subscribe('pin:groups-changed', callback),
+  onView: (callback) => subscribe('pin:view', callback),
   close: () => ipcRenderer.send('pin:close')
 });

@@ -23,7 +23,8 @@ contextBridge.exposeInMainWorld('pinloomUI', {
   deleteHistory: (id) => ipcRenderer.invoke('history:delete', id),
   clearHistory: () => ipcRenderer.invoke('history:clear'),
 
-  setHotkey: (hotkey) => ipcRenderer.invoke('settings:set-hotkey', hotkey),
+  setHotkey: (action, hotkey) => ipcRenderer.invoke('settings:set-hotkey', hotkey === undefined ? action : { action, hotkey }),
+  setRestorePins: (enabled) => ipcRenderer.invoke('settings:set-restore-pins', enabled),
   setStartOnLogin: (enabled) => ipcRenderer.invoke('settings:set-start-on-login', enabled),
   chooseSaveFolder: () => ipcRenderer.invoke('settings:choose-save-folder'),
   resetSaveFolder: () => ipcRenderer.invoke('settings:reset-save-folder'),

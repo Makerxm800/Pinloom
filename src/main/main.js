@@ -32,7 +32,14 @@ const {
   getLinuxAutostartPath,
   buildLinuxAutostartEntry
 } = require('./paths');
-const { SettingsStore, isValidHotkey, DEFAULT_HOTKEY } = require('./settings');
+const {
+  SettingsStore,
+  isValidHotkey,
+  DEFAULT_HOTKEY,
+  DEFAULT_EXTRA_HOTKEYS,
+  EXTRA_HOTKEY_FIELDS,
+  normalizeRegion
+} = require('./settings');
 const { HistoryStore, mergeHistoryStores, makeHistoryId } = require('./history');
 const { describeCaptureError, describeHotkeyError } = require('./capture-errors');
 const { UpdateService, RELEASES_PAGE_URL } = require('./updater');
@@ -40,6 +47,8 @@ const Color = require('../shared/color');
 const Geo = require('../shared/geometry');
 const PinContent = require('../shared/pin-content');
 const PinGroups = require('../shared/pin-groups');
+const { PinSessionStore } = require('./pin-session');
+const { createRecognitionService } = require('./recognition');
 
 const APP_ID = 'com.makerxm800.pinloom';
 const ROOT_DIR = path.join(__dirname, '..', '..');
@@ -49,7 +58,6 @@ const PRELOAD_DIR = path.join(__dirname, '..', 'preload');
 const IS_DEV_TOOLS = !app.isPackaged || process.env.PINLOOM_DEBUG === '1';
 const HISTORY_LIMIT = 100;
 const HISTORY_PLAYBACK_LIMIT = 8;
-const PASTE_HOTKEY = 'F2';
 const STARTUP_FLAGS = new Set(process.argv.slice(1));
 const SAVE_FORMATS = Object.freeze({
   png: { ext: 'png', label: 'PNG image', extensions: ['png'] },
@@ -62,6 +70,74 @@ function normalizeSaveFormat(format) {
   const key = String(format || 'png').toLowerCase();
   if (key === 'jpeg') return 'jpg';
   return SAVE_FORMATS[key] ? key : 'png';
+}
+
+const EXTRA_HOTKEY_SPECS = {
+  paste: { label: 'Paste clipboard as pin' },
+  togglePins: { label: 'Hide or show all pins' },
+  repeatRegion: { label: 'Repeat last region' }
+};
+
+const THUMBNAIL_MAX_SIDE = 140;
+const PASTE_IMAGE_MAX_BYTES = 64 * 1024 * 1024;
+
+const HELP_TEXT = `Pinloom — screenshot and screen-pin tool
+
+Usage: pinloom [options]
+
+Options:
+  --screenshot               Open the capture overlay now
+  --paste                    Pin the clipboard contents now
+  --region x,y,w,h           Capture a screen region directly, save it as PNG
+                             and copy it. Optional: --out <file> writes to that
+                             file, --no-copy skips the clipboard copy
+  --out <file>               Output file for --region capture
+  --no-copy                  Do not copy a --region capture to the clipboard
+  --history                  Open the history window
+  --settings                 Open Settings
+  --portable                 Force portable mode for this launch
+  --help                     Show this help and exit
+
+Default hotkeys: F1 screenshot, F2 paste as pin, F3 hide/show all pins,
+F4 repeat last region. Change them in Settings.
+`;
+
+function flagValue(argv, flag) {
+  const list = Array.isArray(argv) ? argv : [];
+  for (let index = 0; index < list.length; index += 1) {
+    const item = String(list[index] || '');
+    if (item === flag) {
+      const next = list[index + 1];
+      return typeof next === 'string' && !next.startsWith('--') ? next : null;
+    }
+    if (item.startsWith(`${flag}=`)) return item.slice(flag.length + 1);
+  }
+  return null;
+}
+
+function parseRegionArg(value) {
+  if (typeof value !== 'string') return null;
+  const parts = value.split(',').map((part) => Number(part.trim()));
+  if (parts.length !== 4 || !parts.every(Number.isFinite)) return null;
+  const region = normalizeRegion({ x: parts[0], y: parts[1], width: parts[2], height: parts[3] });
+  if (!region || region.width < 1 || region.height < 1) return null;
+  return region;
+}
+
+function writeStdout(text) {
+  try {
+    fs.writeSync(1, text);
+  } catch {
+    try { process.stdout.write(text); } catch { /* no console attached */ }
+  }
+}
+
+function writeStderr(text) {
+  try {
+    fs.writeSync(2, text);
+  } catch {
+    try { process.stderr.write(text); } catch { /* no console attached */ }
+  }
 }
 
 if (process.platform === 'linux') {
@@ -270,11 +346,16 @@ async function readClipboardPayload() {
   return payload;
 }
 
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
-if (!gotSingleInstanceLock) {
-  app.quit();
+if (process.argv.includes('--help') || process.argv.includes('-h')) {
+  writeStdout(HELP_TEXT);
+  app.exit(0);
 } else {
-  main();
+  const gotSingleInstanceLock = app.requestSingleInstanceLock();
+  if (!gotSingleInstanceLock) {
+    app.quit();
+  } else {
+    main();
+  }
 }
 
 function main() {
@@ -292,7 +373,12 @@ function main() {
   let hotkeyAccel = null;
   let hotkeyError = null;
   let lastRegisterError = null;
-  let pasteHotkeyActive = false;
+  const extraHotkeys = {
+    paste: { accelerator: null, error: null },
+    togglePins: { accelerator: null, error: null },
+    repeatRegion: { accelerator: null, error: null }
+  };
+  const runningCli = process.argv.includes('--region') || STARTUP_FLAGS.has('--region');
 
   let captureSession = null;
   let captureStarting = false;
@@ -304,6 +390,10 @@ function main() {
   let pinCounter = 0;
   let pinCascade = 0;
   let pinGroupCounter = 0;
+  let pinsHidden = false;
+  let pinSession = null;
+  let pinPersistTimer = null;
+  let recognition = null;
 
   // ---------------------------------------------------------------------------
   // Settings and UI info
@@ -313,6 +403,28 @@ function main() {
     const settings = settingsStore ? settingsStore.get() : { hotkey: DEFAULT_HOTKEY, saveFolder: '', startOnLogin: false };
     const portableEnabled = storage.layout.mode === 'portable';
     const effectiveSaveFolder = settings.saveFolder || storage.layout.defaultSaveDir;
+    const hotkeyMap = {
+      capture: {
+        label: 'Take a screenshot',
+        accelerator: hotkeyAccel,
+        wanted: settings.hotkey,
+        registered: Boolean(hotkeyAccel),
+        removable: false,
+        error: hotkeyError
+      }
+    };
+    for (const action of Object.keys(EXTRA_HOTKEY_SPECS)) {
+      const state = extraHotkeys[action];
+      const wanted = settings[EXTRA_HOTKEY_FIELDS[action]];
+      hotkeyMap[action] = {
+        label: EXTRA_HOTKEY_SPECS[action].label,
+        accelerator: state.accelerator,
+        wanted: wanted || '',
+        registered: Boolean(state.accelerator),
+        removable: true,
+        error: state.error
+      };
+    }
     return {
       version: app.getVersion(),
       platform: process.platform,
@@ -325,6 +437,12 @@ function main() {
         accelerator: hotkeyAccel,
         error: hotkeyError
       },
+      hotkeys: hotkeyMap,
+      pins: {
+        count: pins.size,
+        hidden: pinsHidden,
+        anyClickThrough: anyPinClickThrough()
+      },
       portable: {
         enabled: portableEnabled,
         forced: portableEnabled && storage.portableForced,
@@ -335,6 +453,16 @@ function main() {
         fallbackError: storage.fallback ? storage.fallback.message : null
       }
     };
+  }
+
+  function hotkeyErrorSummary() {
+    const messages = [];
+    if (hotkeyError) messages.push(`Screenshot: ${hotkeyError}`);
+    for (const action of Object.keys(EXTRA_HOTKEY_SPECS)) {
+      const state = extraHotkeys[action];
+      if (state.error) messages.push(`${EXTRA_HOTKEY_SPECS[action].label}: ${state.error}`);
+    }
+    return messages.join(' ');
   }
 
   function broadcastInfo() {
@@ -382,9 +510,29 @@ function main() {
     if (!tray || tray.isDestroyed()) return;
     const current = settingsStore.get();
     const takeScreenshot = () => runSafely(startCapture);
+    const pasteAccel = extraHotkeys.paste.accelerator;
+    const toggleAccel = extraHotkeys.togglePins.accelerator;
+    const repeatAccel = extraHotkeys.repeatRegion.accelerator;
     const template = [
       { label: `Take screenshot (${current.hotkey})`, click: takeScreenshot },
-      { label: pasteHotkeyActive ? `Paste clipboard as pin (${PASTE_HOTKEY})` : 'Paste clipboard as pin', click: () => runSafely(pasteClipboard) },
+      { label: pasteAccel ? `Paste clipboard as pin (${pasteAccel})` : 'Paste clipboard as pin', click: () => runSafely(pasteClipboard) },
+      { label: repeatAccel ? `Repeat last region (${repeatAccel})` : 'Repeat last region', click: () => runSafely(repeatLastRegion) },
+      { type: 'separator' },
+      {
+        label: pinsHidden ? `Show all pins${toggleAccel ? ` (${toggleAccel})` : ''}` : `Hide all pins${toggleAccel ? ` (${toggleAccel})` : ''}`,
+        enabled: pins.size > 0 || pinsHidden,
+        click: () => runSafely(() => togglePinsHidden())
+      },
+      {
+        label: 'Stop click-through pins',
+        enabled: anyPinClickThrough(),
+        click: () => runSafely(stopClickThroughPins)
+      },
+      {
+        label: 'Close all pins',
+        enabled: pins.size > 0,
+        click: () => runSafely(closeAllPins)
+      },
       { type: 'separator' },
       { label: 'History', click: () => runSafely(showGalleryWindow) },
       { label: 'Settings', click: () => runSafely(showSettingsWindow) },
@@ -502,19 +650,109 @@ function main() {
     }
   }
 
-  function registerPasteHotkey() {
-    if (hotkeyAccel === PASTE_HOTKEY) {
-      pasteHotkeyActive = false;
+  function anyAcceleratorOwner(accelerator, ignoreAction = null) {
+    if (hotkeyAccel === accelerator) return 'capture';
+    for (const action of Object.keys(extraHotkeys)) {
+      if (action !== ignoreAction && extraHotkeys[action].accelerator === accelerator) return action;
+    }
+    return null;
+  }
+
+  function registerExtraHotkey(action, value) {
+    const spec = EXTRA_HOTKEY_SPECS[action];
+    if (!spec) return false;
+    const state = extraHotkeys[action];
+    const wanted = value === '' || value === null || value === undefined ? '' : String(value).trim();
+    if (wanted && !isValidHotkey(wanted)) {
+      state.error = 'That hotkey is not valid.';
+      return false;
+    }
+    if (state.accelerator === wanted && (!wanted || globalShortcut.isRegistered(wanted))) {
+      state.error = null;
+      return true;
+    }
+    const previous = state.accelerator;
+    if (wanted) {
+      const owner = anyAcceleratorOwner(wanted, action);
+      if (owner) {
+        state.error = `${wanted} is already used by "${owner === 'capture' ? 'Take a screenshot' : EXTRA_HOTKEY_SPECS[owner].label}".`;
+        return false;
+      }
+      try {
+        const registered = globalShortcut.register(wanted, extraHotkeyRunner(action));
+        if (!registered) {
+          state.error = describeHotkeyError(wanted, process.platform);
+          return false;
+        }
+      } catch (error) {
+        state.error = `Could not register ${wanted}: ${error.message}`;
+        return false;
+      }
+    }
+    if (previous && previous !== wanted) {
+      try { globalShortcut.unregister(previous); } catch { /* ignore */ }
+    }
+    state.accelerator = wanted || null;
+    state.error = null;
+    return true;
+  }
+
+  function extraHotkeyRunner(action) {
+    if (action === 'paste') return () => runSafely(pasteClipboard);
+    if (action === 'togglePins') return () => runSafely(() => togglePinsHidden());
+    return () => runSafely(repeatLastRegion);
+  }
+
+  function releaseExtraHotkey(action) {
+    const state = extraHotkeys[action];
+    if (state && state.accelerator) {
+      try { globalShortcut.unregister(state.accelerator); } catch { /* ignore */ }
+      state.accelerator = null;
+    }
+  }
+
+  function applySavedExtraHotkeys() {
+    const settings = settingsStore.get();
+    for (const action of Object.keys(EXTRA_HOTKEY_SPECS)) {
+      extraHotkeys[action].error = null;
+      const wanted = settings[EXTRA_HOTKEY_FIELDS[action]];
+      if (!registerExtraHotkey(action, wanted) && extraHotkeys[action].error) {
+        console.warn(`[Pinloom] ${SPEC_LABEL(action)} hotkey: ${extraHotkeys[action].error}`);
+      }
+    }
+  }
+
+  function SPEC_LABEL(action) {
+    return EXTRA_HOTKEY_SPECS[action] ? EXTRA_HOTKEY_SPECS[action].label : action;
+  }
+
+  async function changeExtraHotkey(action, hotkey) {
+    if (!EXTRA_HOTKEY_SPECS[action]) return { ok: false, error: 'Unknown shortcut.', info: getUiInfo() };
+    const wanted = hotkey === '' || hotkey === null || hotkey === undefined ? '' : String(hotkey).trim();
+    if (wanted && !isValidHotkey(wanted)) return { ok: false, error: 'That hotkey is not valid.', info: getUiInfo() };
+    const field = EXTRA_HOTKEY_FIELDS[action];
+    const previous = settingsStore.get()[field] || '';
+    const previousActive = extraHotkeys[action].accelerator;
+    if ((previous || '') === wanted && (extraHotkeys[action].accelerator || '') === wanted) {
+      return { ok: true, info: getUiInfo() };
+    }
+    if (!registerExtraHotkey(action, wanted)) {
+      const message = extraHotkeys[action].error || 'Could not register that hotkey.';
+      // Restore the previous shortcut if a new one could not be registered.
+      if (previousActive && extraHotkeys[action].accelerator !== previousActive) registerExtraHotkey(action, previousActive);
+      broadcastInfo();
       updateTrayMenu();
-      return;
+      return { ok: false, error: message, info: getUiInfo() };
     }
-    if (pasteHotkeyActive && globalShortcut.isRegistered(PASTE_HOTKEY)) return;
     try {
-      pasteHotkeyActive = globalShortcut.register(PASTE_HOTKEY, () => runSafely(pasteClipboard));
-    } catch {
-      pasteHotkeyActive = false;
+      settingsStore.save({ [field]: wanted });
+    } catch (error) {
+      releaseExtraHotkey(action);
+      if (previous) registerExtraHotkey(action, previous);
+      return { ok: false, error: `Could not save the hotkey: ${error.message}`, info: getUiInfo() };
     }
-    updateTrayMenu();
+    afterSettingsChanged();
+    return { ok: true, info: getUiInfo() };
   }
 
   async function changeHotkey(hotkey) {
@@ -525,14 +763,19 @@ function main() {
     if (wanted === previous && hotkeyAccel === wanted && globalShortcut.isRegistered(wanted)) {
       return { ok: true, info: getUiInfo() };
     }
-    // F2 is the paste shortcut. Release it first if the user picks it for capture.
-    const pasteWasHeld = pasteHotkeyActive && wanted === PASTE_HOTKEY;
-    if (pasteWasHeld) {
-      try { globalShortcut.unregister(PASTE_HOTKEY); } catch { /* ignore */ }
-      pasteHotkeyActive = false;
+    // Release any extra shortcut that holds the wanted key, then restore it on failure.
+    const conflictActions = Object.keys(EXTRA_HOTKEY_SPECS).filter((action) => extraHotkeys[action].accelerator === wanted);
+    const conflictAccels = {};
+    for (const action of conflictActions) {
+      conflictAccels[action] = extraHotkeys[action].accelerator;
+      releaseExtraHotkey(action);
     }
     if (!registerHotkey(wanted)) {
-      registerPasteHotkey();
+      for (const action of conflictActions) {
+        extraHotkeys[action].accelerator = conflictAccels[action];
+        registerExtraHotkey(action, conflictAccels[action]);
+      }
+      updateTrayMenu();
       return { ok: false, error: lastRegisterError || hotkeyError || 'Could not register that hotkey.', info: getUiInfo() };
     }
     try {
@@ -544,10 +787,13 @@ function main() {
       }
       if (wasRegistered) registerHotkey(wasRegistered);
       else if (previous) registerHotkey(previous);
-      registerPasteHotkey();
+      for (const action of conflictActions) {
+        extraHotkeys[action].accelerator = conflictAccels[action];
+        registerExtraHotkey(action, conflictAccels[action]);
+      }
       return { ok: false, error: `Could not save the hotkey: ${error.message}`, info: getUiInfo() };
     }
-    registerPasteHotkey();
+    applySavedExtraHotkeys();
     afterSettingsChanged();
     return { ok: true, info: getUiInfo() };
   }
@@ -1060,6 +1306,18 @@ function main() {
       if (!saveBytes.length) return { ok: false, error: `The image could not be encoded as ${saveFormat.toUpperCase()}.` };
     }
 
+    const requestedSelection = payload.selection && typeof payload.selection === 'object' ? payload.selection : null;
+    let regionSelection = null;
+    if (requestedSelection) {
+      const sx = Number(requestedSelection.x);
+      const sy = Number(requestedSelection.y);
+      const sw = Number(requestedSelection.width);
+      const sh = Number(requestedSelection.height);
+      if ([sx, sy, sw, sh].every(Number.isFinite) && sw > 0 && sh > 0) {
+        regionSelection = { x: sx, y: sy, width: sw, height: sh };
+      }
+    }
+
     session.busy = true;
     try {
       let savedPath = null;
@@ -1072,20 +1330,19 @@ function main() {
           return { ok: false, canceled: true };
         }
       } else if (action === 'pin') {
-        const selection = payload.selection && typeof payload.selection === 'object' ? payload.selection : null;
         let desired = null;
-        if (selection) {
-          const x = Number(selection.x);
-          const y = Number(selection.y);
-          const width = Number(selection.width);
-          const height = Number(selection.height);
-          if ([x, y, width, height].every(Number.isFinite) && width > 0 && height > 0) {
-            desired = { x: overlay.displayBounds.x + x, y: overlay.displayBounds.y + y, width, height };
-          }
+        if (regionSelection) {
+          desired = {
+            x: overlay.displayBounds.x + regionSelection.x,
+            y: overlay.displayBounds.y + regionSelection.y,
+            width: regionSelection.width,
+            height: regionSelection.height
+          };
         }
         const pin = createPinFromImage(image, { desired, source: 'capture' });
         session.focusPinId = pin.id;
       }
+      if (regionSelection) rememberLastRegion(overlay, regionSelection);
 
       let warning = null;
       try {
@@ -1121,14 +1378,46 @@ function main() {
   function stopPinTracking(pin) {
     if (!pin) return;
     if (pin.track && pin.track.timer) clearInterval(pin.track.timer);
+    const hadTrack = Boolean(pin.track);
     pin.track = null;
+    if (hadTrack && !isQuitting && !pin.closed) schedulePersistPins();
   }
 
   function pinBoundsChanged(next, current) {
     return next.x !== current.x || next.y !== current.y || next.width !== current.width || next.height !== current.height;
   }
 
-  function createPinWindow(content, { desired = null, aspect, title = null, source = 'history' } = {}) {
+  function thumbnailBoundsFor(bounds, workArea) {
+    const aspect = bounds.width / bounds.height || 1;
+    let width = Math.min(bounds.width, THUMBNAIL_MAX_SIDE);
+    let height = width / aspect;
+    if (height > THUMBNAIL_MAX_SIDE) {
+      height = THUMBNAIL_MAX_SIDE;
+      width = height * aspect;
+    }
+    width = Math.max(56, Math.round(width));
+    height = Math.max(40, Math.round(height));
+    const centerX = bounds.x + bounds.width / 2;
+    const centerY = bounds.y + bounds.height / 2;
+    const area = workArea || { x: 0, y: 0, width: 100000, height: 100000 };
+    const x = Geo.clamp(Math.round(centerX - width / 2), area.x + 4, Math.max(area.x + 4, area.x + area.width - width - 4));
+    const y = Geo.clamp(Math.round(centerY - height / 2), area.y + 4, Math.max(area.y + 4, area.y + area.height - height - 4));
+    return { x, y, width, height };
+  }
+
+  function createPinWindow(content, {
+    desired = null,
+    aspect,
+    baseAspect = null,
+    title = null,
+    source = 'history',
+    fileName = null,
+    persistBytes = null,
+    persistExt = 'png',
+    restore = null
+  } = {}) {
+    const base = baseAspect || aspect;
+    const startAspect = restore ? Geo.rotatedAspect(base, restore.transform.rotation) : aspect;
     const cursor = screen.getCursorScreenPoint();
     const targetDisplay = desired
       ? screen.getDisplayMatching({
@@ -1143,12 +1432,15 @@ function main() {
     const bounds = Geo.placePin({
       desired,
       workArea: targetDisplay.workArea,
-      aspect,
+      aspect: startAspect,
       minWidth: Geo.MIN_PIN_WIDTH,
       minHeight: Geo.MIN_PIN_HEIGHT,
       maxWidth: Geo.MAX_PIN_WIDTH,
       cascadeIndex
     });
+    const startBounds = restore && restore.thumbnail
+      ? thumbnailBoundsFor(bounds, targetDisplay.workArea)
+      : bounds;
 
     const backgroundColor = content.kind === 'color'
       ? content.color
@@ -1157,7 +1449,7 @@ function main() {
         : '#10131c';
     const id = `pin-${++pinCounter}`;
     const win = new BrowserWindow({
-      ...bounds,
+      ...startBounds,
       frame: false,
       transparent: false,
       backgroundColor,
@@ -1184,7 +1476,7 @@ function main() {
     });
     win.setAlwaysOnTop(true, 'floating');
     try {
-      win.setAspectRatio(aspect);
+      win.setAspectRatio(startAspect);
     } catch { /* optional on some window managers */ }
     try {
       win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -1195,30 +1487,72 @@ function main() {
       id,
       wcId,
       win,
-      baseAspect: aspect,
-      aspect,
+      baseAspect: base,
+      aspect: startAspect,
       opacity: 1,
       content,
       source,
       groupId: null,
       transform: { rotation: 0, flipH: false, flipV: false },
       track: null,
-      closed: false
+      closed: false,
+      fileName: fileName || null,
+      thumbnail: false,
+      thumbnailBase: null,
+      clickThrough: false
     };
+    if (restore) {
+      pin.opacity = restore.opacity;
+      pin.transform = { ...restore.transform };
+      pin.groupId = restore.groupId || null;
+      pin.thumbnail = Boolean(restore.thumbnail);
+      pin.thumbnailBase = restore.thumbnail ? bounds : null;
+    }
+    if (!pin.fileName && persistBytes && pinSession) {
+      const name = `${id}.${persistExt}`;
+      try {
+        if (pinSession.writeImage(name, persistBytes)) pin.fileName = name;
+      } catch (error) {
+        console.warn('[Pinloom] Could not keep this pin for restart:', error.message);
+      }
+    }
     pins.set(id, pin);
     pinByWebContentsId.set(wcId, pin);
+    if (pinsHidden) {
+      pinsHidden = false;
+      updateTrayMenu();
+    }
 
     win.once('ready-to-show', () => {
       if (pin.closed || win.isDestroyed()) return;
-      win.show();
-      win.focus();
+      if (restore) {
+        win.showInactive();
+      } else {
+        win.show();
+        win.focus();
+      }
+      schedulePersistPins();
+      broadcastInfo();
+    });
+    win.on('move', () => {
+      if (!restore) schedulePersistPins();
+    });
+    win.on('resize', () => {
+      if (!restore) schedulePersistPins();
     });
     win.on('closed', () => {
       pin.closed = true;
       stopPinTracking(pin);
       pins.delete(id);
       pinByWebContentsId.delete(wcId);
+      if (!isQuitting) {
+        if (pin.fileName && pinSession) pinSession.deleteImage(pin.fileName);
+        schedulePersistPins();
+      }
+      if (pins.size === 0) pinsHidden = false;
       broadcastGroupsChanged();
+      updateTrayMenu();
+      broadcastInfo();
     });
     win.loadFile(path.join(RENDERER_DIR, 'pin.html')).catch((error) => {
       console.error('[Pinloom] Could not load pin window:', error);
@@ -1231,7 +1565,14 @@ function main() {
     if (!size.width || !size.height) throw new Error('The image has no size.');
     return createPinWindow(
       { kind: 'image', imageDataUrl: image.toDataURL(), width: size.width, height: size.height },
-      { desired, aspect: size.width / size.height, title: 'Pinloom — Image pin', source }
+      {
+        desired,
+        aspect: size.width / size.height,
+        title: 'Pinloom — Image pin',
+        source,
+        persistBytes: image.toPNG(),
+        persistExt: 'png'
+      }
     );
   }
 
@@ -1250,7 +1591,7 @@ function main() {
         frames: info.frames,
         animated: info.animated
       },
-      { desired: null, aspect: info.width / info.height, title, source }
+      { desired: null, aspect: info.width / info.height, title, source, persistBytes: buffer, persistExt: 'gif' }
     );
   }
 
@@ -1468,7 +1809,8 @@ function main() {
       groupId: pin.groupId || null,
       groupLabel: PinGroups.groupLabel(pin.groupId),
       groupBadge: PinGroups.groupBadge(pin.groupId),
-      groupCount: pin.groupId ? members.length : 0
+      groupCount: pin.groupId ? members.length : 0,
+      view: { thumbnail: Boolean(pin.thumbnail), clickThrough: Boolean(pin.clickThrough) }
     };
   }
 
@@ -1488,6 +1830,391 @@ function main() {
         p.win.webContents.send('pin:groups-changed');
       } catch { /* window is closing */ }
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pin views: thumbnail, click-through, hide/show, persistence
+  // ---------------------------------------------------------------------------
+
+  function pinView(pin) {
+    return { thumbnail: Boolean(pin && pin.thumbnail), clickThrough: Boolean(pin && pin.clickThrough) };
+  }
+
+  function sendPinView(pin) {
+    if (!pin || pin.closed || pin.win.isDestroyed()) return;
+    try {
+      pin.win.webContents.send('pin:view', pinView(pin));
+    } catch { /* window is closing */ }
+  }
+
+  function applyPinThumbnail(pin, enabled) {
+    if (!pin || pin.closed || pin.win.isDestroyed()) return false;
+    const want = Boolean(enabled);
+    if (pin.thumbnail === want) return true;
+    try {
+      const current = pin.win.getBounds();
+      if (want) {
+        pin.thumbnailBase = current;
+        const workArea = screen.getDisplayMatching(current).workArea;
+        const next = thumbnailBoundsFor(current, workArea);
+        pin.thumbnail = true;
+        if (pinBoundsChanged(next, current)) pin.win.setBounds(next);
+      } else {
+        const base = pin.thumbnailBase || current;
+        const workArea = screen.getDisplayMatching(base).workArea;
+        const width = Math.max(Geo.MIN_PIN_WIDTH, Math.min(base.width, workArea.width - 8));
+        const height = Math.max(Geo.MIN_PIN_HEIGHT, Math.min(base.height, workArea.height - 8));
+        const next = {
+          x: Geo.clamp(base.x, workArea.x + 4, Math.max(workArea.x + 4, workArea.x + workArea.width - width - 4)),
+          y: Geo.clamp(base.y, workArea.y + 4, Math.max(workArea.y + 4, workArea.y + workArea.height - height - 4)),
+          width,
+          height
+        };
+        pin.thumbnail = false;
+        pin.thumbnailBase = null;
+        pin.win.setBounds(next);
+      }
+    } catch (error) {
+      console.error('[Pinloom] Could not change thumbnail mode:', error);
+      return false;
+    }
+    sendPinView(pin);
+    schedulePersistPins();
+    return true;
+  }
+
+  function togglePinThumbnail(pin) {
+    if (!pin || pin.closed || pin.win.isDestroyed()) return null;
+    applyPinThumbnail(pin, !pin.thumbnail);
+    return pinView(pin);
+  }
+
+  function anyPinClickThrough() {
+    for (const pin of pins.values()) {
+      if (!pin.closed && pin.clickThrough) return true;
+    }
+    return false;
+  }
+
+  function setPinClickThrough(pin, enabled) {
+    if (!pin || pin.closed || pin.win.isDestroyed()) return null;
+    const want = Boolean(enabled);
+    pin.clickThrough = want;
+    try {
+      pin.win.setIgnoreMouseEvents(want, { forward: true });
+    } catch (error) {
+      console.error('[Pinloom] Could not change click-through:', error);
+      pin.clickThrough = false;
+    }
+    sendPinView(pin);
+    updateTrayMenu();
+    broadcastInfo();
+    return pinView(pin);
+  }
+
+  function togglePinClickThrough(pin) {
+    if (!pin || pin.closed || pin.win.isDestroyed()) return null;
+    return setPinClickThrough(pin, !pin.clickThrough);
+  }
+
+  function stopClickThroughPins() {
+    for (const pin of pins.values()) {
+      if (!pin.closed && pin.clickThrough) setPinClickThrough(pin, false);
+    }
+  }
+
+  function setPinsHidden(hidden) {
+    const want = Boolean(hidden);
+    pinsHidden = want && pins.size > 0;
+    for (const pin of pins.values()) {
+      if (pin.closed || pin.win.isDestroyed()) continue;
+      try {
+        if (pinsHidden) pin.win.hide();
+        else pin.win.showInactive();
+      } catch (error) {
+        console.warn('[Pinloom] Could not change pin visibility:', error.message);
+      }
+    }
+    updateTrayMenu();
+    broadcastInfo();
+    return pinsHidden;
+  }
+
+  function togglePinsHidden() {
+    if (!pinsHidden && pins.size === 0) return false;
+    return setPinsHidden(!pinsHidden);
+  }
+
+  function closeAllPins() {
+    const list = Array.from(pins.values());
+    for (const pin of list) {
+      if (pin.closed || pin.win.isDestroyed()) continue;
+      try { pin.win.close(); } catch { /* already gone */ }
+    }
+  }
+
+  function pinPngForRecognition(pin) {
+    if (!pin || !pin.content) return null;
+    if (pin.content.kind !== 'image' && pin.content.kind !== 'gif') return null;
+    const dataUrl = String(pin.content.imageDataUrl || '');
+    const comma = dataUrl.indexOf(',');
+    if (comma < 0) return null;
+    const buffer = Buffer.from(dataUrl.slice(comma + 1), 'base64');
+    if (!buffer.length) return null;
+    if (pin.content.kind === 'image') return buffer;
+    const image = nativeImage.createFromBuffer(buffer);
+    if (!image || image.isEmpty()) return null;
+    return image.toPNG();
+  }
+
+  function pinRecordForSave(pin) {
+    if (!pin || pin.closed || pin.win.isDestroyed()) return null;
+    const current = pin.win.getBounds();
+    const bounds = pin.thumbnail && pin.thumbnailBase ? pin.thumbnailBase : current;
+    const record = {
+      kind: pin.content.kind,
+      bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+      opacity: pin.opacity,
+      transform: { ...pin.transform },
+      groupId: pin.groupId || null,
+      thumbnail: Boolean(pin.thumbnail),
+      file: pin.fileName || null
+    };
+    if (pin.content.kind === 'text') record.text = pin.content.text || '';
+    else if (pin.content.kind === 'html') record.html = pin.content.html || '';
+    else if (pin.content.kind === 'color') {
+      record.color = pin.content.color;
+      record.label = pin.content.label || '';
+      record.textColor = pin.content.textColor || '#ffffff';
+    }
+    return record;
+  }
+
+  function persistPinsNow() {
+    if (pinPersistTimer) {
+      clearTimeout(pinPersistTimer);
+      pinPersistTimer = null;
+    }
+    if (!pinSession || !settingsStore) return;
+    try {
+      if (settingsStore.get().restorePins === false) {
+        pinSession.save({ pins: [], groupCounter: 0 });
+        return;
+      }
+      const records = [];
+      for (const pin of pins.values()) {
+        const record = pinRecordForSave(pin);
+        if (record) records.push(record);
+      }
+      pinSession.save({ pins: records, groupCounter: pinGroupCounter });
+    } catch (error) {
+      console.warn('[Pinloom] Could not save pins for restart:', error.message);
+    }
+  }
+
+  function schedulePersistPins() {
+    if (!pinSession) return;
+    if (pinPersistTimer) clearTimeout(pinPersistTimer);
+    pinPersistTimer = setTimeout(() => {
+      pinPersistTimer = null;
+      persistPinsNow();
+    }, 450);
+  }
+
+  function restoreSavedPins() {
+    if (!pinSession || !settingsStore) return;
+    if (settingsStore.get().restorePins === false) return;
+    const state = pinSession.load();
+    pinGroupCounter = Math.max(pinGroupCounter, state.groupCounter || 0);
+    for (const record of state.pins) {
+      if (record.groupId) pinGroupCounter = Math.max(pinGroupCounter, Number(record.groupId.slice(1)) || 0);
+      try {
+        const restore = {
+          opacity: record.opacity,
+          transform: record.transform,
+          groupId: record.groupId,
+          thumbnail: record.thumbnail
+        };
+        const base = { desired: record.bounds, source: 'restore', restore, fileName: record.file };
+        if (record.kind === 'image') {
+          const buffer = pinSession.readImage(record.file);
+          if (!buffer) continue;
+          const image = nativeImage.createFromBuffer(buffer);
+          if (!image || image.isEmpty()) continue;
+          const size = image.getSize();
+          createPinWindow(
+            { kind: 'image', imageDataUrl: image.toDataURL(), width: size.width, height: size.height },
+            {
+              ...base,
+              aspect: Geo.rotatedAspect(size.width / size.height, record.transform.rotation),
+              baseAspect: size.width / size.height,
+              title: 'Pinloom — Image pin'
+            }
+          );
+        } else if (record.kind === 'gif') {
+          const buffer = pinSession.readImage(record.file);
+          if (!buffer) continue;
+          const info = PinContent.parseGifInfo(buffer);
+          if (!info) continue;
+          createPinWindow(
+            {
+              kind: 'gif',
+              imageDataUrl: `data:image/gif;base64,${buffer.toString('base64')}`,
+              width: info.width,
+              height: info.height,
+              frames: info.frames,
+              animated: info.animated
+            },
+            {
+              ...base,
+              aspect: Geo.rotatedAspect(info.width / info.height, record.transform.rotation),
+              baseAspect: info.width / info.height,
+              title: info.animated ? `Pinloom — Animated GIF (${info.frames} frames)` : 'Pinloom — GIF pin'
+            }
+          );
+        } else if (record.kind === 'text') {
+          createPinWindow(
+            { kind: 'text', text: record.text },
+            { ...base, aspect: record.bounds.width / record.bounds.height, title: PinContent.makePinTitle('text', record.text) }
+          );
+        } else if (record.kind === 'html') {
+          const html = PinContent.sanitizeRichText(record.html);
+          if (!PinContent.hasRichTextContent(html)) continue;
+          createPinWindow(
+            { kind: 'html', html },
+            { ...base, aspect: record.bounds.width / record.bounds.height, title: PinContent.makePinTitle('html', PinContent.htmlToText(html)) }
+          );
+        } else if (record.kind === 'color') {
+          createPinWindow(
+            { kind: 'color', color: record.color, label: record.label || record.color, textColor: record.textColor || '#ffffff' },
+            { ...base, aspect: record.bounds.width / record.bounds.height, title: `Pinloom — ${record.color}` }
+          );
+        }
+      } catch (error) {
+        console.warn('[Pinloom] Could not restore a pin:', error.message);
+      }
+    }
+    if (state.pins.length) schedulePersistPins();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Repeat last region and direct region capture
+  // ---------------------------------------------------------------------------
+
+  function rememberLastRegion(overlay, selection) {
+    if (!settingsStore || !overlay || !selection) return;
+    const region = normalizeRegion({
+      x: overlay.displayBounds.x + selection.x,
+      y: overlay.displayBounds.y + selection.y,
+      width: selection.width,
+      height: selection.height
+    });
+    if (!region) return;
+    try {
+      settingsStore.save({ lastRegion: region });
+    } catch (error) {
+      console.warn('[Pinloom] Could not remember the last region:', error.message);
+    }
+  }
+
+  async function grabRegionImage(region) {
+    const displays = screen.getAllDisplays();
+    const target = screen.getDisplayMatching({
+      x: region.x,
+      y: region.y,
+      width: region.width,
+      height: region.height
+    });
+    const display = displays.find((item) => item.id === target.id) || target;
+    const scale = display.scaleFactor || 1;
+    const maxWidth = Math.max(1, Math.ceil(display.bounds.width * scale));
+    const maxHeight = Math.max(1, Math.ceil(display.bounds.height * scale));
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: maxWidth, height: maxHeight },
+      fetchWindowIcons: false
+    });
+    const pairs = mapSourcesToDisplays([display], sources, display, display);
+    const source = pairs.length ? pairs[0].source : (sources[0] || null);
+    if (!source || !source.thumbnail || source.thumbnail.isEmpty()) {
+      throw new Error('The screen could not be captured.');
+    }
+    const full = source.thumbnail;
+    const fullSize = full.getSize();
+    const ratioX = fullSize.width / Math.max(1, display.bounds.width);
+    const ratioY = fullSize.height / Math.max(1, display.bounds.height);
+    const left = Math.round((region.x - display.bounds.x) * ratioX);
+    const top = Math.round((region.y - display.bounds.y) * ratioY);
+    const right = Math.round((region.x + region.width - display.bounds.x) * ratioX);
+    const bottom = Math.round((region.y + region.height - display.bounds.y) * ratioY);
+    const x = Math.max(0, Math.min(fullSize.width - 1, left));
+    const y = Math.max(0, Math.min(fullSize.height - 1, top));
+    const width = Math.max(1, Math.min(fullSize.width - x, right - left));
+    const height = Math.max(1, Math.min(fullSize.height - y, bottom - top));
+    const cropped = full.crop({ x, y, width, height });
+    if (!cropped || cropped.isEmpty()) throw new Error('The selected region could not be captured.');
+    return cropped;
+  }
+
+  async function repeatLastRegion() {
+    if (captureSession || captureStarting) return;
+    if (!settingsStore) return;
+    const region = settingsStore.get().lastRegion;
+    if (!region) {
+      await showMessageBox({
+        type: 'info',
+        title: 'Repeat last region',
+        message: 'There is no earlier region yet.',
+        detail: 'Pinloom remembers the area you last copied, saved, or pinned. Make a capture first, then use Repeat last region again.'
+      });
+      return;
+    }
+    try {
+      hideUtilityWindows();
+      const image = await grabRegionImage(region);
+      const png = image.toPNG();
+      await writeClipboardPng(png);
+      addHistoryForImage(image, png);
+    } catch (error) {
+      console.error('[Pinloom] Repeat last region failed:', error);
+      await showMessageBox({
+        type: 'error',
+        title: 'Repeat last region',
+        message: 'Could not capture the last region.',
+        detail: error.message
+      });
+    }
+  }
+
+  async function runCliRegion(argv) {
+    const region = parseRegionArg(flagValue(argv, '--region'));
+    if (!region) {
+      writeStderr('Pinloom: invalid --region value. Use x,y,width,height.\n');
+      process.exitCode = 1;
+      quitApp();
+      return;
+    }
+    const outValue = flagValue(argv, '--out');
+    try {
+      const image = await grabRegionImage(region);
+      const png = image.toPNG();
+      const saveFolder = (settingsStore && settingsStore.get().saveFolder) || storage.layout.defaultSaveDir;
+      const target = outValue ? path.resolve(outValue) : path.join(saveFolder, `Pinloom-${timestampForFile()}.png`);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, png);
+      if (settingsStore) {
+        try { settingsStore.save({ lastRegion: region }); } catch { /* best effort */ }
+      }
+      addHistoryForImage(image, png);
+      if (!argv.includes('--no-copy')) {
+        try { await writeClipboardPng(png); } catch (error) { console.warn('[Pinloom] Could not copy the region:', error.message); }
+      }
+      writeStdout(`${target}\n`);
+    } catch (error) {
+      writeStderr(`Pinloom: region capture failed: ${error.message}\n`);
+      process.exitCode = 1;
+    }
+    quitApp();
   }
 
   function pinCanTransform(pin) {
@@ -1527,6 +2254,7 @@ function main() {
       }
       pushPinTransform(member);
     }
+    schedulePersistPins();
     return { ...pin.transform };
   }
 
@@ -1540,6 +2268,7 @@ function main() {
       member.transform = { rotation: member.transform.rotation, flipH: flipped.flipH, flipV: flipped.flipV };
       pushPinTransform(member);
     }
+    schedulePersistPins();
     return { ...pin.transform };
   }
 
@@ -1558,6 +2287,7 @@ function main() {
       return { ok: false, error: 'Unknown pin group action.' };
     }
     broadcastGroupsChanged();
+    schedulePersistPins();
     return { ok: true, ...getPinGroupInfo(pin) };
   }
 
@@ -1576,7 +2306,11 @@ function main() {
     stopPinTracking(pin);
     const items = PinGroups.groupMembers(pins.values(), pin)
       .filter((member) => member && !member.closed && !member.win.isDestroyed())
-      .map((member) => ({ pin: member, startBounds: member.win.getBounds() }));
+      .map((member) => ({
+        pin: member,
+        startBounds: member.win.getBounds(),
+        startThumbnailBase: member.thumbnail && member.thumbnailBase ? { ...member.thumbnailBase } : null
+      }));
     const startCursor = screen.getCursorScreenPoint();
     const track = { type: 'drag', startCursor, items, timer: null };
     track.timer = setInterval(() => {
@@ -1593,6 +2327,9 @@ function main() {
           if (item.pin.closed || item.pin.win.isDestroyed()) continue;
           const next = Geo.translateBounds(item.startBounds, dx, dy);
           if (pinBoundsChanged(next, item.pin.win.getBounds())) item.pin.win.setBounds(next);
+          if (item.startThumbnailBase && item.pin.thumbnail) {
+            item.pin.thumbnailBase = Geo.translateBounds(item.startThumbnailBase, dx, dy);
+          }
         }
       } catch (error) {
         console.error('[Pinloom] Pin drag failed:', error);
@@ -1653,7 +2390,15 @@ function main() {
         minHeight: Geo.MIN_PIN_HEIGHT,
         maxWidth: Geo.MAX_PIN_WIDTH
       });
-      if (pinBoundsChanged(next, bounds)) pin.win.setBounds(next);
+      if (pinBoundsChanged(next, bounds)) {
+        pin.win.setBounds(next);
+        if (pin.thumbnail) {
+          pin.thumbnail = false;
+          pin.thumbnailBase = null;
+          sendPinView(pin);
+        }
+        schedulePersistPins();
+      }
     } catch (error) {
       console.error('[Pinloom] Pin zoom failed:', error);
     }
@@ -1933,7 +2678,23 @@ function main() {
       }
     });
 
-    ipcMain.handle('settings:set-hotkey', (_event, hotkey) => changeHotkey(hotkey));
+    ipcMain.handle('settings:set-hotkey', (_event, payload) => {
+      if (typeof payload === 'string' || payload === undefined) return changeHotkey(payload);
+      const data = payload && typeof payload === 'object' ? payload : {};
+      const action = data.action || 'capture';
+      if (action === 'capture') return changeHotkey(data.hotkey);
+      return changeExtraHotkey(action, data.hotkey);
+    });
+    ipcMain.handle('settings:set-restore-pins', (_event, enabled) => {
+      try {
+        settingsStore.save({ restorePins: Boolean(enabled) });
+        if (!enabled) persistPinsNow();
+        afterSettingsChanged();
+        return { ok: true, info: getUiInfo() };
+      } catch (error) {
+        return { ok: false, error: `Could not save the setting: ${error.message}`, info: getUiInfo() };
+      }
+    });
     ipcMain.handle('settings:set-start-on-login', (_event, enabled) => setStartOnLogin(Boolean(enabled)));
     ipcMain.handle('settings:choose-save-folder', async () => {
       const info = getUiInfo();
@@ -2024,6 +2785,53 @@ function main() {
       const transform = flipPin(pin, axis);
       return { ok: Boolean(transform), transform };
     });
+    ipcMain.handle('pin:toggle-thumbnail', (event) => {
+      const pin = getPinForSender(event.sender);
+      const view = togglePinThumbnail(pin);
+      return { ok: Boolean(view), view };
+    });
+    ipcMain.handle('pin:toggle-click-through', (event) => {
+      const pin = getPinForSender(event.sender);
+      const view = togglePinClickThrough(pin);
+      return { ok: Boolean(view), view, hint: view && view.clickThrough ? 'This pin now lets clicks pass through. Turn it off from the tray menu (Stop click-through pins).' : '' };
+    });
+    ipcMain.handle('pin:ocr', async (event) => {
+      const pin = getPinForSender(event.sender);
+      if (!pin) return { ok: false, error: 'This pin is no longer available.' };
+      const png = pinPngForRecognition(pin);
+      if (!png) return { ok: false, error: 'Text recognition works on image and GIF pins.' };
+      if (!recognition) return { ok: false, error: 'Text recognition is not available in this build.' };
+      return recognition.recognizeText(png);
+    });
+    ipcMain.handle('pin:scan-codes', async (event) => {
+      const pin = getPinForSender(event.sender);
+      if (!pin) return { ok: false, error: 'This pin is no longer available.' };
+      const png = pinPngForRecognition(pin);
+      if (!png) return { ok: false, error: 'Code scanning works on image and GIF pins.' };
+      if (!recognition) return { ok: false, error: 'Code scanning is not available in this build.' };
+      return recognition.decodeCodes(png);
+    });
+    ipcMain.handle('pin:copy-text', async (_event, text) => {
+      if (typeof text !== 'string' || !text || text.length > 500000) {
+        return { ok: false, error: 'There is nothing to copy.' };
+      }
+      try {
+        await clipboard.writeText(text);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: `Could not copy the text: ${error.message}` };
+      }
+    });
+    ipcMain.handle('pin:pin-text', (event, text) => {
+      const pin = getPinForSender(event.sender);
+      if (!pin) return { ok: false, error: 'This pin is no longer available.' };
+      try {
+        const created = createPinFromText(text, { source: 'clipboard' });
+        return { ok: true, pinId: created.id };
+      } catch (error) {
+        return { ok: false, error: error.message };
+      }
+    });
     ipcMain.handle('pin:drag-start', (event) => {
       const pin = getPinForSender(event.sender);
       return { ok: startPinDrag(pin) };
@@ -2047,11 +2855,17 @@ function main() {
       const pin = getPinForSender(event.sender);
       if (!pin) return;
       const numeric = Number(value);
-      if (Number.isFinite(numeric)) pin.opacity = Geo.clamp(numeric, 0.3, 1);
+      if (Number.isFinite(numeric)) {
+        pin.opacity = Geo.clamp(numeric, 0.3, 1);
+        schedulePersistPins();
+      }
     });
     ipcMain.on('pin:close', (event) => {
       const pin = getPinForSender(event.sender);
       if (pin && !pin.win.isDestroyed()) pin.win.close();
+    });
+    ipcMain.on('pin:close-all', () => {
+      runSafely(closeAllPins);
     });
   }
 
@@ -2088,6 +2902,19 @@ function main() {
       console.error('[Pinloom] History could not be opened:', error);
     }
 
+    pinSession = new PinSessionStore({ dir: path.join(storage.layout.dataDir, 'pins') });
+    try {
+      recognition = createRecognitionService({
+        dataDir: storage.layout.dataDir,
+        appRoot: ROOT_DIR,
+        resourcesPath: process.resourcesPath,
+        isPackaged: app.isPackaged
+      });
+    } catch (error) {
+      recognition = null;
+      console.warn('[Pinloom] Text and code recognition is not available:', error.message);
+    }
+
     updateService = new UpdateService({
       currentVersion: app.getVersion(),
       platform: process.platform,
@@ -2110,7 +2937,8 @@ function main() {
     if (!initialRegistration) {
       console.warn(`[Pinloom] ${hotkeyError}`);
     }
-    registerPasteHotkey();
+    applySavedExtraHotkeys();
+    if (!runningCli) restoreSavedPins();
 
     if (storage.fallback) {
       console.warn(`[Pinloom] Portable folder is not writable, using the profile folder instead: ${storage.fallback.message}`);
@@ -2126,7 +2954,9 @@ function main() {
       }, 350);
     }
 
-    if (STARTUP_FLAGS.has('--screenshot')) {
+    if (runningCli) {
+      setTimeout(() => runSafely(() => runCliRegion(process.argv)), 300);
+    } else if (STARTUP_FLAGS.has('--screenshot')) {
       setTimeout(() => runSafely(startCapture), 350);
     } else if (STARTUP_FLAGS.has('--paste')) {
       setTimeout(() => runSafely(pasteClipboard), 300);
@@ -2146,7 +2976,8 @@ function main() {
   });
 
   app.on('second-instance', (_event, argv) => {
-    if (argv.includes('--screenshot')) runSafely(startCapture);
+    if (argv.includes('--region')) runSafely(() => runCliRegion(argv));
+    else if (argv.includes('--screenshot')) runSafely(startCapture);
     else if (argv.includes('--paste')) runSafely(pasteClipboard);
     else if (argv.includes('--settings')) showSettingsWindow();
     else runSafely(showGalleryWindow);
@@ -2163,10 +2994,15 @@ function main() {
   app.on('before-quit', () => {
     isQuitting = true;
     for (const pin of pins.values()) stopPinTracking(pin);
+    persistPinsNow();
   });
 
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
+    if (recognition) {
+      try { recognition.dispose(); } catch { /* ignore */ }
+      recognition = null;
+    }
     if (tray && !tray.isDestroyed()) tray.destroy();
   });
 

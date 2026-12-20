@@ -36,6 +36,20 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18" stroke-dasharray="2 2"/><path d="M7 8l5-5 5 5zM7 16l5 5 5-5z"/></svg>
       </button>
       <span class="toolbar-sep" aria-hidden="true"></span>
+      <span id="recogniseSep" class="toolbar-sep" aria-hidden="true"></span>
+      <button id="ocrBtn" type="button" class="pin-tool" aria-label="Get text from this pin" title="Get text (OCR, works offline)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v12M8 18h8"/></svg>
+      </button>
+      <button id="qrBtn" type="button" class="pin-tool" aria-label="Scan QR code or barcode" title="Scan QR code or barcode (works offline)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><path d="M14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z"/></svg>
+      </button>
+      <span class="toolbar-sep" aria-hidden="true"></span>
+      <button id="thumbBtn" type="button" class="pin-tool" aria-label="Toggle thumbnail mode" aria-pressed="false" title="Thumbnail mode (T)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="11" y="12" width="7" height="4" rx="1"/></svg>
+      </button>
+      <button id="throughBtn" type="button" class="pin-tool" aria-label="Let clicks pass through" aria-pressed="false" title="Let clicks pass through (X). Turn off from the tray menu.">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4l10 7-5 1.5L15 19l-2 .8-2-6.3-3 3z"/></svg>
+      </button>
       <button id="groupBtn" type="button" class="pin-tool pin-group-btn" aria-label="Pin groups" aria-haspopup="true" aria-expanded="false" title="Pin groups (G)">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="11" height="11" rx="2"/><path d="M8 4h10a2 2 0 0 1 2 2v10"/></svg>
         <span id="groupBadge" class="pin-group-badge" hidden></span>
@@ -49,6 +63,19 @@
       <div class="group-panel-title">Pin groups</div>
       <div id="groupList" class="group-list"></div>
       <p id="groupHint" class="group-hint"></p>
+    </div>
+
+    <div id="resultPanel" class="pin-result-panel" role="dialog" aria-label="Pin text and code results" hidden>
+      <div class="result-head">
+        <span id="resultTitle" class="result-title">Result</span>
+        <button id="resultCloseBtn" type="button" class="result-close" aria-label="Close result panel" title="Close (Esc)">×</button>
+      </div>
+      <p id="resultStatus" class="result-status" role="status" hidden></p>
+      <div id="resultBody" class="result-body"></div>
+      <div id="resultActions" class="result-actions" hidden>
+        <button id="resultCopyBtn" type="button" class="result-btn result-btn-primary">Copy</button>
+        <button id="resultPinBtn" type="button" class="result-btn">Pin as text</button>
+      </div>
     </div>
 
     <div class="pin-tip" aria-hidden="true">Drag to move · Scroll to zoom · R rotate · H / V flip</div>

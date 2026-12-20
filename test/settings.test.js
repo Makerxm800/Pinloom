@@ -8,11 +8,24 @@ const path = require('node:path');
 
 const {
   DEFAULT_HOTKEY,
+  DEFAULT_EXTRA_HOTKEYS,
   DEFAULT_SETTINGS,
   isValidHotkey,
+  normalizeRegion,
   normalizeSettings,
   SettingsStore
 } = require('../src/main/settings');
+
+const BASE = {
+  hotkey: 'F1',
+  pasteHotkey: 'F2',
+  togglePinsHotkey: 'F3',
+  repeatRegionHotkey: 'F4',
+  saveFolder: '',
+  startOnLogin: false,
+  restorePins: true,
+  lastRegion: null
+};
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pinloom-settings-'));
@@ -20,9 +33,10 @@ function tempDir(t) {
   return dir;
 }
 
-test('default settings are F1, the default save folder, and no autostart', () => {
+test('default settings include the hotkey map, restore pins, and no last region', () => {
   assert.equal(DEFAULT_HOTKEY, 'F1');
-  assert.deepEqual(DEFAULT_SETTINGS, { hotkey: 'F1', saveFolder: '', startOnLogin: false });
+  assert.deepEqual(DEFAULT_EXTRA_HOTKEYS, { paste: 'F2', togglePins: 'F3', repeatRegion: 'F4' });
+  assert.deepEqual(DEFAULT_SETTINGS, BASE);
 });
 
 test('isValidHotkey accepts accelerators and rejects empty or control characters', () => {
@@ -39,29 +53,56 @@ test('isValidHotkey accepts accelerators and rejects empty or control characters
   assert.equal(isValidHotkey('F'.repeat(81)), false);
 });
 
+test('normalizeRegion keeps whole-pixel regions and drops invalid values', () => {
+  assert.deepEqual(normalizeRegion({ x: 10.4, y: 20.6, width: 300.2, height: 200.8 }), { x: 10, y: 21, width: 300, height: 201 });
+  assert.equal(normalizeRegion(null), null);
+  assert.equal(normalizeRegion({ x: 'a', y: 0, width: 10, height: 10 }), null);
+  assert.equal(normalizeRegion({ x: 0, y: 0, width: 0, height: 10 }), null);
+  assert.equal(normalizeRegion({ x: 0, y: 0, width: 10, height: -5 }), null);
+  assert.equal(normalizeRegion({ x: 0, y: 0, width: Infinity, height: 10 }), null);
+});
+
 test('normalizeSettings repairs bad values and drops unknown fields', () => {
   const normalized = normalizeSettings({
     hotkey: 'Alt+Shift+4',
+    pasteHotkey: 'CommandOrControl+Alt+P',
+    togglePinsHotkey: 'CommandOrControl+Shift+H',
+    repeatRegionHotkey: '',
     saveFolder: '  /tmp/shots  ',
     startOnLogin: true,
+    restorePins: false,
+    lastRegion: { x: 5, y: 6, width: 70, height: 80 },
     portableMode: true,
     extra: 'ignored'
   });
-  assert.deepEqual(normalized, { hotkey: 'Alt+Shift+4', saveFolder: '/tmp/shots', startOnLogin: true });
+  assert.deepEqual(normalized, {
+    hotkey: 'Alt+Shift+4',
+    pasteHotkey: 'CommandOrControl+Alt+P',
+    togglePinsHotkey: 'CommandOrControl+Shift+H',
+    repeatRegionHotkey: '',
+    saveFolder: '/tmp/shots',
+    startOnLogin: true,
+    restorePins: false,
+    lastRegion: { x: 5, y: 6, width: 70, height: 80 }
+  });
 
-  assert.deepEqual(normalizeSettings(null), { hotkey: 'F1', saveFolder: '', startOnLogin: false });
+  assert.deepEqual(normalizeSettings(null), BASE);
   assert.deepEqual(
-    normalizeSettings({ hotkey: '   ', saveFolder: 7, startOnLogin: 'yes' }),
-    { hotkey: 'F1', saveFolder: '', startOnLogin: false }
+    normalizeSettings({ hotkey: '   ', pasteHotkey: 7, togglePinsHotkey: null, repeatRegionHotkey: 'bad\nkey', saveFolder: 7, startOnLogin: 'yes', restorePins: 'no', lastRegion: 'x' }),
+    BASE
   );
   assert.equal(normalizeSettings({ hotkey: 'F1', saveFolder: 'bad\nfolder' }).saveFolder, '');
   assert.equal(normalizeSettings({ hotkey: 'F1\n' }).hotkey, 'F1');
+  // An empty string explicitly turns an optional shortcut off.
+  assert.equal(normalizeSettings({ pasteHotkey: '' }).pasteHotkey, '');
+  // restorePins stays on unless it is explicitly false.
+  assert.equal(normalizeSettings({ restorePins: undefined }).restorePins, true);
 });
 
 test('SettingsStore starts with defaults when no file exists', (t) => {
   const root = tempDir(t);
   const store = new SettingsStore({ filePath: path.join(root, 'settings.json') });
-  assert.deepEqual(store.load(), { hotkey: 'F1', saveFolder: '', startOnLogin: false });
+  assert.deepEqual(store.load(), BASE);
   assert.equal(fs.existsSync(path.join(root, 'settings.json')), false);
 });
 
@@ -70,13 +111,24 @@ test('SettingsStore saves, reloads, and normalizes settings', (t) => {
   const filePath = path.join(root, 'nested', 'data', 'settings.json');
   const store = new SettingsStore({ filePath });
   store.load();
-  const saved = store.save({ hotkey: 'CommandOrControl+Shift+5', saveFolder: path.join(root, 'shots') });
-  assert.deepEqual(saved, { hotkey: 'CommandOrControl+Shift+5', saveFolder: path.join(root, 'shots'), startOnLogin: false });
-  const password = store.save({ startOnLogin: true });
-  assert.equal(password.startOnLogin, true);
+  const saved = store.save({
+    hotkey: 'CommandOrControl+Shift+5',
+    saveFolder: path.join(root, 'shots'),
+    lastRegion: { x: 1, y: 2, width: 30, height: 40 }
+  });
+  assert.deepEqual(saved, {
+    ...BASE,
+    hotkey: 'CommandOrControl+Shift+5',
+    saveFolder: path.join(root, 'shots'),
+    lastRegion: { x: 1, y: 2, width: 30, height: 40 }
+  });
+  const second = store.save({ startOnLogin: true, restorePins: false, pasteHotkey: '' });
+  assert.equal(second.startOnLogin, true);
+  assert.equal(second.restorePins, false);
+  assert.equal(second.pasteHotkey, '');
 
   const onDisk = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  assert.deepEqual(onDisk, { hotkey: 'CommandOrControl+Shift+5', saveFolder: path.join(root, 'shots'), startOnLogin: true });
+  assert.deepEqual(onDisk, second);
 
   const other = new SettingsStore({ filePath });
   assert.deepEqual(other.load(), onDisk);
@@ -88,13 +140,13 @@ test('SettingsStore ignores corrupt or non-object files', (t) => {
   const filePath = path.join(root, 'settings.json');
   fs.writeFileSync(filePath, '{ this is not json');
   const store = new SettingsStore({ filePath });
-  assert.deepEqual(store.load(), { hotkey: 'F1', saveFolder: '', startOnLogin: false });
+  assert.deepEqual(store.load(), BASE);
 
   fs.writeFileSync(filePath, JSON.stringify(['F2', 'x', true]));
-  assert.deepEqual(store.load(), { hotkey: 'F1', saveFolder: '', startOnLogin: false });
+  assert.deepEqual(store.load(), BASE);
 
   fs.writeFileSync(filePath, JSON.stringify({ hotkey: 'F9', startOnLogin: true, unknown: 1 }));
-  assert.deepEqual(store.load(), { hotkey: 'F9', saveFolder: '', startOnLogin: true });
+  assert.deepEqual(store.load(), { ...BASE, hotkey: 'F9', startOnLogin: true });
 });
 
 test('SettingsStore leaves the old settings untouched when a write fails', (t) => {

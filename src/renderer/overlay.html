@@ -103,7 +103,7 @@
         <button type="button" class="tool" data-tool="arrow" aria-pressed="false" aria-label="Arrow" title="Arrow (A)"><svg class="icon"><use href="#icon-arrow"></use></svg></button>
         <button type="button" class="tool" data-tool="pen" aria-pressed="false" aria-label="Pen" title="Freehand pen (P)"><svg class="icon"><use href="#icon-pen"></use></svg></button>
         <button type="button" class="tool" data-tool="text" aria-pressed="false" aria-label="Text label" title="Text label (T)"><svg class="icon"><use href="#icon-text"></use></svg></button>
-        <button type="button" class="tool" data-tool="callout" aria-pressed="false" aria-label="Numbered callout" title="Numbered callout (N)"><svg class="icon"><use href="#icon-callout"></use></svg></button>
+        <button type="button" class="tool" data-tool="callout" aria-pressed="false" aria-label="Numbered callout" title="Numbered callout (N) · drag to add a leader line"><svg class="icon"><use href="#icon-callout"></use></svg></button>
         <button type="button" class="tool" data-tool="highlighter" aria-pressed="false" aria-label="Highlighter" title="Highlighter (H)"><svg class="icon"><use href="#icon-highlighter"></use></svg></button>
         <button type="button" class="tool" data-tool="mosaic" aria-pressed="false" aria-label="Mosaic" title="Mosaic block (M)"><svg class="icon"><use href="#icon-mosaic"></use></svg></button>
         <button type="button" class="tool" data-tool="blur" aria-pressed="false" aria-label="Blur" title="Blur block (B)"><svg class="icon"><use href="#icon-blur"></use></svg></button>
@@ -119,6 +119,11 @@
         <button type="button" class="swatch swatch-blue" data-color="#0a84ff" aria-label="Blue" aria-pressed="false" title="Blue"></button>
         <button type="button" class="swatch swatch-white" data-color="#ffffff" aria-label="White" aria-pressed="false" title="White"></button>
         <button type="button" class="swatch swatch-black" data-color="#0b0d12" aria-label="Black" aria-pressed="false" title="Black"></button>
+        <label class="color-custom" title="Custom colour">
+          <input id="customColor" class="custom-color-input" type="color" value="#ff453a" aria-label="Custom colour">
+          <span class="custom-color-caption">Custom</span>
+        </label>
+        <input id="customColorHex" class="custom-color-hex" type="text" maxlength="7" value="#ff453a" placeholder="#ff453a" aria-label="Custom colour hex value" autocomplete="off" spellcheck="false">
       </div>
 
       <span class="divider" aria-hidden="true"></span>
@@ -181,7 +186,16 @@
           <button type="button" data-shadow="on" aria-pressed="false">On</button>
         </div>
       </div>
-      <p class="style-hint">Applies to new shapes, lines, arrows and callouts.</p>
+      <div class="style-row style-presets-head">
+        <span class="style-label">Presets</span>
+        <span class="style-presets-count" id="presetCount"></span>
+      </div>
+      <div id="presetList" class="preset-list" role="group" aria-label="Saved style presets"></div>
+      <div class="style-row style-preset-save">
+        <input id="presetName" class="preset-name" type="text" maxlength="24" placeholder="Preset name" aria-label="Preset name" autocomplete="off" spellcheck="false">
+        <button id="presetSaveBtn" type="button" class="preset-save-btn" title="Save the current colour, size and style as a preset">Save</button>
+      </div>
+      <p class="style-hint">Applies to new shapes, lines, arrows and callouts. Drag with the callout tool to add a leader line.</p>
     </div>
 
     <div id="eraserRing" class="eraser-ring" aria-hidden="true" hidden></div>

@@ -12,6 +12,8 @@
   const recordBtn = $('recordBtn');
   const resetHotkeyBtn = $('resetHotkeyBtn');
   const hotkeyHint = $('hotkeyHint');
+  const extraHotkeysEl = $('extraHotkeys');
+  const restorePinsToggle = $('restorePinsToggle');
   const loginToggle = $('loginToggle');
   const loginHint = $('loginHint');
   const savePath = $('savePath');
@@ -56,7 +58,13 @@
     Enter: 'Enter',
     NumpadEnter: 'Enter'
   };
-  const DEFAULT_HOTKEY_HINT = 'Click Record shortcut, then press the keys you want. Press Esc to cancel. Use F1–F12 or a combination with Ctrl, Alt, or Cmd.';
+  const DEFAULT_HOTKEY_HINT = 'Click Record shortcut, then press the keys you want. Press Esc to cancel. Use F1–F12 or a combination with Ctrl, Alt, or Cmd. Every shortcut is optional except the screenshot hotkey.';
+  const EXTRA_ROWS = [
+    { action: 'paste', title: 'Paste clipboard as pin', text: 'Pin the clipboard image, text, colour, GIF, or local image path.', field: 'pasteHotkey' },
+    { action: 'togglePins', title: 'Hide or show all pins', text: 'Hide every pinned window, or show them again.', field: 'togglePinsHotkey' },
+    { action: 'repeatRegion', title: 'Repeat last region', text: 'Capture, copy, and keep the last region you selected.', field: 'repeatRegionHotkey' }
+  ];
+  const EXTRA_FIELDS = Object.fromEntries(EXTRA_ROWS.map((row) => [row.action, row.field]));
   const INSTALL_LABELS = {
     'windows-installer': 'Install update',
     'portable-relaunch': 'Restart with update',
@@ -74,10 +82,11 @@
   const UPDATE_BUTTONS = () => [checkUpdatesBtn, downloadUpdateBtn, installUpdateBtn, cancelDownloadBtn, releasePageBtn];
 
   let info = null;
-  let recording = false;
+  let recordingAction = null;
   let switching = false;
   let busy = false;
   let toastTimer = null;
+  const extraRows = new Map();
   const update = {
     phase: 'idle',
     check: null,
@@ -88,9 +97,10 @@
     progress: { percent: 0, received: 0, total: 0 }
   };
 
+  buildExtraHotkeyRows();
   bindEvents();
   api.onInfo((nextInfo) => {
-    if (recording || switching || busy) return;
+    if (recordingAction || switching || busy) return;
     if (nextInfo) applyInfo(nextInfo);
   });
   init();
@@ -105,21 +115,69 @@
     }
   }
 
+  function buildExtraHotkeyRows() {
+    for (const spec of EXTRA_ROWS) {
+      const row = document.createElement('div');
+      row.className = 'hotkey-map-row';
+      row.dataset.action = spec.action;
+      const copy = document.createElement('div');
+      copy.className = 'hotkey-map-copy';
+      const title = document.createElement('strong');
+      title.textContent = spec.title;
+      const text = document.createElement('span');
+      text.textContent = spec.text;
+      copy.append(title, text);
+      const input = document.createElement('input');
+      input.className = 'hotkey-display';
+      input.type = 'text';
+      input.readOnly = true;
+      input.setAttribute('aria-label', `${spec.title} hotkey`);
+      input.title = 'Click to record a new shortcut';
+      const actions = document.createElement('div');
+      actions.className = 'hotkey-map-actions';
+      const record = document.createElement('button');
+      record.className = 'btn btn-primary';
+      record.type = 'button';
+      record.textContent = 'Record shortcut';
+      const off = document.createElement('button');
+      off.className = 'btn btn-quiet';
+      off.type = 'button';
+      off.textContent = 'Turn off';
+      actions.append(record, off);
+      row.append(copy, input, actions);
+      extraHotkeysEl.appendChild(row);
+      extraRows.set(spec.action, { action: spec.action, row, input, record, off });
+      record.addEventListener('click', () => {
+        if (recordingAction === spec.action) stopRecording(true);
+        else startRecording(spec.action);
+      });
+      input.addEventListener('click', () => {
+        if (!recordingAction) startRecording(spec.action);
+      });
+      off.addEventListener('click', () => {
+        if (busy || switching) return;
+        if (recordingAction) stopRecording(false);
+        saveHotkey(spec.action, '');
+      });
+    }
+  }
+
   function bindEvents() {
     recordBtn.addEventListener('click', () => {
-      if (recording) stopRecording(true);
-      else startRecording();
+      if (recordingAction === 'capture') stopRecording(true);
+      else startRecording('capture');
     });
     hotkeyInput.addEventListener('click', () => {
-      if (!recording) startRecording();
+      if (!recordingAction) startRecording('capture');
     });
     resetHotkeyBtn.addEventListener('click', () => {
       if (busy || switching) return;
-      if (recording) stopRecording(false);
-      saveHotkey('F1');
+      if (recordingAction) stopRecording(false);
+      saveHotkey('capture', 'F1');
     });
     window.addEventListener('keydown', onRecordKeyDown, true);
 
+    restorePinsToggle.addEventListener('change', onRestorePinsToggle);
     loginToggle.addEventListener('change', onLoginToggle);
     chooseFolderBtn.addEventListener('click', chooseFolder);
     resetFolderBtn.addEventListener('click', resetFolder);
@@ -133,7 +191,7 @@
     api.onUpdateProgress(onUpdateProgress);
 
     window.addEventListener('focus', () => {
-      if (recording || switching || busy) return;
+      if (recordingAction || switching || busy) return;
       api.getInfo().then((nextInfo) => { if (nextInfo) applyInfo(nextInfo); }).catch((error) => console.error(error));
     });
   }
@@ -153,14 +211,10 @@
     versionLabel.textContent = info.version;
     versionLabel2.textContent = info.version;
 
-    if (!recording) {
-      hotkeyInput.value = prettyHotkey(info.settings.hotkey);
-      hotkeyInput.classList.remove('is-recording');
-      hotkeyInput.disabled = false;
-      recordBtn.textContent = 'Record shortcut';
-      recordBtn.disabled = switching;
-      resetHotkeyBtn.disabled = switching || info.settings.hotkey === 'F1';
-    }
+    renderHotkeys();
+
+    restorePinsToggle.checked = info.settings.restorePins !== false;
+    restorePinsToggle.disabled = switching;
 
     loginToggle.checked = Boolean(info.settings.startOnLogin);
     loginToggle.disabled = !info.canStartOnLogin || switching;
@@ -187,8 +241,9 @@
     modeFooter.textContent = info.portable.enabled ? 'Portable mode' : 'Profile storage';
 
     // A hotkey registration problem and a portable-folder problem stay visible.
-    if (info.hotkey && info.hotkey.error) {
-      setBanner('hotkey', 'Screenshot hotkey is not active', info.hotkey.error, 'error');
+    const shortcutErrors = hotkeyErrors(info);
+    if (shortcutErrors) {
+      setBanner('hotkey', 'A global hotkey is not active', shortcutErrors, 'error');
     } else if (info.portable.fallbackError) {
       setBanner('portable', 'Portable mode is not available', `Pinloom could not write beside the app, so it is using the normal profile folder. ${info.portable.fallbackError}`, 'error');
     } else if (bannerEl.dataset.source === 'hotkey' || bannerEl.dataset.source === 'portable' || bannerEl.dataset.source === 'action') {
@@ -235,21 +290,82 @@
   // Hotkey recorder
   // ---------------------------------------------------------------------------
 
-  function startRecording() {
-    if (busy || switching || recording) return;
-    recording = true;
-    hotkeyInput.value = 'Press keys…';
-    hotkeyInput.classList.add('is-recording');
-    recordBtn.textContent = 'Cancel';
+  function hotkeyRow(action) {
+    if (action === 'capture') return { input: hotkeyInput, record: recordBtn, off: resetHotkeyBtn };
+    return extraRows.get(action) || null;
+  }
+
+  function hotkeyErrors(nextInfo) {
+    const list = [];
+    const map = nextInfo && nextInfo.hotkeys ? nextInfo.hotkeys : {};
+    for (const key of Object.keys(map)) {
+      if (map[key] && map[key].error) list.push(`${map[key].label || key}: ${map[key].error}`);
+    }
+    return list.join(' ');
+  }
+
+  function renderHotkeys() {
+    if (!info) return;
+    if (recordingAction !== 'capture') {
+      hotkeyInput.value = prettyHotkey(info.settings.hotkey);
+      hotkeyInput.classList.remove('is-recording');
+      hotkeyInput.classList.remove('is-error');
+      hotkeyInput.title = 'Click to record a new shortcut';
+      hotkeyInput.disabled = switching;
+      recordBtn.textContent = 'Record shortcut';
+      recordBtn.disabled = switching;
+      resetHotkeyBtn.disabled = switching || info.settings.hotkey === 'F1';
+    }
+    for (const [action, entry] of extraRows) {
+      if (recordingAction === action) continue;
+      const state = info.hotkeys && info.hotkeys[action] ? info.hotkeys[action] : null;
+      const wanted = state ? state.wanted : (info.settings[EXTRA_FIELDS[action]] || '');
+      const active = state ? state.accelerator : null;
+      entry.input.value = wanted ? prettyHotkey(wanted) : 'Off';
+      entry.input.classList.remove('is-recording');
+      entry.input.classList.toggle('is-error', Boolean(wanted) && !active);
+      entry.input.title = state && state.error ? state.error : 'Click to record a new shortcut';
+      entry.input.disabled = switching;
+      entry.record.textContent = 'Record shortcut';
+      entry.record.disabled = switching;
+      entry.off.disabled = switching || !wanted;
+    }
+  }
+
+  function setHotkeyControlsDisabled(disabled) {
+    hotkeyInput.disabled = disabled;
+    recordBtn.disabled = disabled;
+    resetHotkeyBtn.disabled = disabled || !info || info.settings.hotkey === 'F1';
+    for (const entry of extraRows.values()) {
+      entry.input.disabled = disabled;
+      entry.record.disabled = disabled;
+      entry.off.disabled = disabled;
+    }
+  }
+
+  function startRecording(action) {
+    if (busy || switching || recordingAction) return;
+    const row = hotkeyRow(action);
+    if (!row) return;
+    recordingAction = action;
+    row.input.value = 'Press keys…';
+    row.input.classList.add('is-recording');
+    row.input.classList.remove('is-error');
+    row.record.textContent = 'Cancel';
     hotkeyHint.className = 'hint';
     hotkeyHint.textContent = 'Hold Ctrl, Alt, or Cmd with a letter, number, or other key. Function keys such as F1–F12 work alone. Press Esc to cancel.';
   }
 
   function stopRecording(restoreValue) {
-    recording = false;
-    hotkeyInput.classList.remove('is-recording');
-    recordBtn.textContent = 'Record shortcut';
-    if (restoreValue && info) hotkeyInput.value = prettyHotkey(info.settings.hotkey);
+    const action = recordingAction;
+    recordingAction = null;
+    if (!action) return;
+    const row = hotkeyRow(action);
+    if (row) {
+      row.input.classList.remove('is-recording');
+      row.record.textContent = 'Record shortcut';
+    }
+    if (restoreValue) renderHotkeys();
     resetHotkeyHint();
   }
 
@@ -277,7 +393,7 @@
   }
 
   function onRecordKeyDown(event) {
-    if (!recording) return;
+    if (!recordingAction) return;
     event.preventDefault();
     event.stopPropagation();
     if (event.key === 'Escape') {
@@ -296,26 +412,36 @@
       hotkeyHint.textContent = 'Add Ctrl, Alt, or Cmd to that key. Function keys such as F1–F12 work alone.';
       return;
     }
+    const action = recordingAction;
     stopRecording(false);
-    hotkeyInput.value = prettyHotkey(result.accelerator);
-    saveHotkey(result.accelerator);
+    const row = hotkeyRow(action);
+    if (row) row.input.value = prettyHotkey(result.accelerator);
+    saveHotkey(action, result.accelerator);
   }
 
-  async function saveHotkey(accelerator) {
+  function hotkeyActionLabel(action) {
+    if (action === 'capture') return 'screenshot hotkey';
+    const spec = EXTRA_ROWS.find((row) => row.action === action);
+    return spec ? spec.title : 'shortcut';
+  }
+
+  async function saveHotkey(action, accelerator) {
     if (busy || switching) return;
     hideBanner();
+    if (recordingAction) stopRecording(false);
     busy = true;
-    recordBtn.disabled = true;
-    resetHotkeyBtn.disabled = true;
-    hotkeyInput.disabled = true;
+    setHotkeyControlsDisabled(true);
     resetHotkeyHint();
     try {
-      const result = await api.setHotkey(accelerator);
+      const result = await api.setHotkey(action, accelerator);
       if (result && result.ok) {
         applyInfo(result.info);
+        const label = hotkeyActionLabel(action);
         hotkeyHint.className = 'hint is-good';
-        hotkeyHint.textContent = `${prettyHotkey(result.info.settings.hotkey)} is now the screenshot hotkey.`;
-        showToast(`Hotkey saved: ${prettyHotkey(result.info.settings.hotkey)}.`, 'success');
+        hotkeyHint.textContent = accelerator
+          ? `${prettyHotkey(accelerator)} is now set for: ${label}.`
+          : `${label} shortcut is off.`;
+        showToast(accelerator ? `Hotkey saved: ${prettyHotkey(accelerator)}.` : 'Shortcut turned off.', 'success');
       } else {
         if (result && result.info) applyInfo(result.info);
         else if (info) applyInfo(info);
@@ -329,14 +455,41 @@
       showActionError(`Could not save the hotkey: ${error.message}`);
     } finally {
       busy = false;
-      recordBtn.disabled = false;
-      hotkeyInput.disabled = false;
+      setHotkeyControlsDisabled(switching);
+      renderHotkeys();
       if (info) {
-        resetHotkeyBtn.disabled = switching || info.settings.hotkey === 'F1';
-        if (info.hotkey && info.hotkey.error) {
-          setBanner('hotkey', 'Screenshot hotkey is not active', info.hotkey.error, 'error');
-        }
+        const shortcutErrors = hotkeyErrors(info);
+        if (shortcutErrors) setBanner('hotkey', 'A global hotkey is not active', shortcutErrors, 'error');
       }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Restore pins after restart
+  // ---------------------------------------------------------------------------
+
+  async function onRestorePinsToggle() {
+    if (!info || busy || switching) return;
+    const wanted = restorePinsToggle.checked;
+    hideBanner();
+    busy = true;
+    restorePinsToggle.disabled = true;
+    try {
+      const result = await api.setRestorePins(wanted);
+      if (result && result.ok) {
+        applyInfo(result.info);
+        showToast(wanted ? 'Pins will be restored after a restart.' : 'Pins will not be restored after a restart.', 'success');
+      } else {
+        restorePinsToggle.checked = !wanted;
+        showActionError((result && result.error) || 'Could not change the restore pins setting.');
+      }
+    } catch (error) {
+      console.error(error);
+      restorePinsToggle.checked = !wanted;
+      showActionError(`Could not change the restore pins setting: ${error.message}`);
+    } finally {
+      busy = false;
+      if (info) restorePinsToggle.disabled = switching;
     }
   }
 
@@ -443,9 +596,8 @@
     switching = true;
     busy = true;
     portableToggle.disabled = true;
-    recordBtn.disabled = true;
-    resetHotkeyBtn.disabled = true;
-    hotkeyInput.disabled = true;
+    setHotkeyControlsDisabled(true);
+    if (restorePinsToggle) restorePinsToggle.disabled = true;
     chooseFolderBtn.disabled = true;
     resetFolderBtn.disabled = true;
     loginToggle.disabled = true;

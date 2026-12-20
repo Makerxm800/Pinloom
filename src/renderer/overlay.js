@@ -27,6 +27,12 @@
   const redoBtn = $('redoBtn');
   const styleBtn = $('styleBtn');
   const stylePanelEl = $('stylePanel');
+  const customColorEl = $('customColor');
+  const customColorHexEl = $('customColorHex');
+  const presetListEl = $('presetList');
+  const presetNameEl = $('presetName');
+  const presetSaveBtn = $('presetSaveBtn');
+  const presetCountEl = $('presetCount');
   const eraserRingEl = $('eraserRing');
   const adjustBtn = $('adjustBtn');
   const copyBtn = $('copyBtn');
@@ -71,6 +77,8 @@
   const LOUPE_ZOOM = 8;
   const LOUPE_COLS = 18;
   const LOUPE_ROWS = 14;
+  const PRESET_STORAGE_KEY = 'pinloom.annotationPresets.v1';
+  const CALLOUT_DRAG_MIN = 8;
 
   let state = 'loading'; // loading | selecting | editing | refining | done | cancelled | error
   let capture = null;
@@ -118,6 +126,8 @@
   let color = '#ff453a';
   let size = 3;
   let textDraft = null;
+  let labelDraft = null;
+  let presets = [];
   let busy = false;
   let done = false;
   let toastTimer = null;
@@ -126,6 +136,7 @@
   // Boot
   // ---------------------------------------------------------------------------
 
+  loadPresets();
   bindEvents();
   boot();
 
@@ -872,6 +883,7 @@
     }
     sizeValueEl.textContent = String(size);
     sizeRangeEl.value = String(size);
+    syncCustomColorUi();
     canvasEl.style.cursor = tool === 'text' ? 'text' : tool === 'eraser' ? 'none' : 'crosshair';
     updateStyleUi();
     if (tool !== 'eraser') hideEraserRing();
@@ -973,6 +985,8 @@
   }
 
   function closeStylePanel() {
+    const active = document.activeElement;
+    if (active && stylePanelEl.contains(active) && typeof active.blur === 'function') active.blur();
     stylePanelOpen = false;
     stylePanelEl.hidden = true;
     if (styleBtn) styleBtn.setAttribute('aria-expanded', 'false');
@@ -1006,7 +1020,137 @@
     const fillButton = event.target.closest('[data-fill-style]');
     if (fillButton) { setFillStyle(fillButton.dataset.fillStyle); return; }
     const shadowButton = event.target.closest('[data-shadow]');
-    if (shadowButton) setShadow(shadowButton.dataset.shadow);
+    if (shadowButton) { setShadow(shadowButton.dataset.shadow); return; }
+    const removeButton = event.target.closest('[data-preset-delete]');
+    if (removeButton) { deletePreset(removeButton.dataset.presetDelete); return; }
+    const applyButton = event.target.closest('[data-preset-apply]');
+    if (applyButton) applyPreset(applyButton.dataset.presetApply);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Custom colour and saved style presets
+  // ---------------------------------------------------------------------------
+
+  function syncCustomColorUi() {
+    if (customColorEl && customColorEl.value.toLowerCase() !== color.toLowerCase()) {
+      customColorEl.value = color.toLowerCase();
+    }
+    if (customColorHexEl && document.activeElement !== customColorHexEl) {
+      customColorHexEl.value = color.toLowerCase();
+      customColorHexEl.classList.remove('is-invalid');
+    }
+  }
+
+  function onCustomColorInput() {
+    const value = Annot.normalizeHexColor(customColorEl.value);
+    if (!value) return;
+    setColor(value);
+  }
+
+  function onCustomColorHexInput() {
+    const raw = String(customColorHexEl.value || '').trim();
+    const value = Annot.normalizeHexColor(raw.startsWith('#') ? raw : `#${raw}`);
+    customColorHexEl.classList.toggle('is-invalid', Boolean(raw) && !value);
+    if (value) setColor(value);
+  }
+
+  function onCustomColorHexCommit() {
+    const raw = String(customColorHexEl.value || '').trim();
+    const value = Annot.normalizeHexColor(raw.startsWith('#') ? raw : `#${raw}`);
+    if (value) {
+      setColor(value);
+    } else {
+      customColorHexEl.value = color.toLowerCase();
+      customColorHexEl.classList.remove('is-invalid');
+    }
+  }
+
+  function loadPresets() {
+    try {
+      presets = Annot.normalizePresets(window.localStorage.getItem(PRESET_STORAGE_KEY));
+    } catch {
+      presets = [];
+    }
+    renderPresets();
+  }
+
+  function persistPresets() {
+    try {
+      window.localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(presets));
+    } catch (error) {
+      console.warn('[Pinloom] Could not save style presets:', error.message);
+    }
+  }
+
+  function renderPresets() {
+    if (!presetListEl) return;
+    presetListEl.textContent = '';
+    presets.forEach((preset, index) => {
+      const chip = document.createElement('div');
+      chip.className = 'preset-chip';
+      const apply = document.createElement('button');
+      apply.type = 'button';
+      apply.className = 'preset-apply';
+      apply.dataset.presetApply = String(index);
+      apply.title = `${preset.name} · ${preset.color} · size ${preset.size} · ${preset.line} line, ${preset.fill} fill, shadow ${preset.shadow ? 'on' : 'off'}`;
+      const dot = document.createElement('span');
+      dot.className = 'preset-dot';
+      dot.style.background = preset.color;
+      const label = document.createElement('span');
+      label.className = 'preset-apply-label';
+      label.textContent = preset.name;
+      apply.appendChild(dot);
+      apply.appendChild(label);
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'preset-remove';
+      remove.dataset.presetDelete = String(index);
+      remove.setAttribute('aria-label', `Delete preset ${preset.name}`);
+      remove.title = `Delete preset ${preset.name}`;
+      remove.textContent = '×';
+      chip.appendChild(apply);
+      chip.appendChild(remove);
+      presetListEl.appendChild(chip);
+    });
+    if (presetCountEl) presetCountEl.textContent = presets.length ? `${presets.length} of ${Annot.PRESET_LIMIT}` : '';
+  }
+
+  function applyPreset(index) {
+    if (state !== 'editing' || busy || done) return;
+    const preset = presets[Number(index)];
+    if (!preset) return;
+    finishText(true);
+    color = preset.color;
+    size = clamp(preset.size, 1, 10);
+    style = Annot.normalizeStyle({ line: preset.line, fill: preset.fill, shadow: preset.shadow });
+    applyToolUi();
+    showToast(`Preset “${preset.name}” applied`, 'info', 1400);
+  }
+
+  function savePresetFromCurrent() {
+    if (state !== 'editing' || busy || done) return;
+    const name = String(presetNameEl.value || '').replace(/\s+/g, ' ').trim().slice(0, Annot.PRESET_NAME_MAX);
+    if (!name) {
+      showToast('Type a preset name first.', 'info', 1800);
+      presetNameEl.focus();
+      return;
+    }
+    presets = Annot.addPreset(presets, { name, color, size, line: style.line, fill: style.fill, shadow: style.shadow });
+    persistPresets();
+    renderPresets();
+    presetNameEl.value = '';
+    positionStylePanel();
+    showToast(`Preset “${name}” saved`, 'info', 1500);
+  }
+
+  function deletePreset(index) {
+    if (state !== 'editing' || busy || done) return;
+    const preset = presets[Number(index)];
+    if (!preset) return;
+    presets = Annot.removePreset(presets, preset.name);
+    persistPresets();
+    renderPresets();
+    positionStylePanel();
   }
 
   function updateEraserRing(clientX, clientY) {
@@ -1025,7 +1169,7 @@
 
   function setControlsDisabled(disabled) {
     for (const control of toolbarEl.querySelectorAll('button, input, select')) control.disabled = disabled;
-    for (const control of stylePanelEl.querySelectorAll('button')) control.disabled = disabled;
+    for (const control of stylePanelEl.querySelectorAll('button, input')) control.disabled = disabled;
     toolbarEl.classList.toggle('is-busy', disabled);
     overlayEl.classList.toggle('is-busy', disabled);
     if (disabled) {
@@ -1180,7 +1324,8 @@
     if (!eraserSession) return;
     const result = Annot.eraseAt(annotations, point, eraserTolerance(), uiScale());
     if (result.removed > 0) {
-      annotations = result.remaining;
+      // Removing a callout renumbers the rest in reading order.
+      annotations = Annot.renumberCallouts(result.remaining, uiScale()).annotations;
       eraserSession.removed = true;
       render();
     }
@@ -1218,7 +1363,8 @@
         number: Annot.nextCalloutNumber(annotations),
         color,
         size,
-        style: Annot.normalizeStyle(style)
+        style: Annot.normalizeStyle(style),
+        leader: null
       };
     } else {
       draft = {
@@ -1251,13 +1397,21 @@
         draft.points.push(point);
       }
     } else if (draft.type === 'callout') {
-      draft.x = point.x;
-      draft.y = point.y;
+      updateCalloutDraftLeader(draft, point);
     } else {
       draft.x2 = point.x;
       draft.y2 = point.y;
     }
     render();
+  }
+
+  function updateCalloutDraftLeader(target, point) {
+    const threshold = CALLOUT_DRAG_MIN * uiScale();
+    if (Math.hypot(point.x - target.x, point.y - target.y) >= threshold) {
+      target.leader = { x: point.x, y: point.y };
+    } else {
+      target.leader = null;
+    }
   }
 
   function finishStroke(event) {
@@ -1290,8 +1444,16 @@
         const last = draft.points[draft.points.length - 1];
         if (!last || Math.hypot(point.x - last.x, point.y - last.y) > 0.5) draft.points.push(point);
       } else if (draft.type === 'callout') {
-        draft.x = point.x;
-        draft.y = point.y;
+        const threshold = CALLOUT_DRAG_MIN * uiScale();
+        if (Math.hypot(point.x - draft.x, point.y - draft.y) >= threshold) {
+          // A drag keeps the circle at the start and draws a leader line.
+          draft.leader = { x: point.x, y: point.y };
+        } else {
+          // A plain click places the numbered circle under the cursor.
+          draft.x = point.x;
+          draft.y = point.y;
+          draft.leader = null;
+        }
       } else {
         draft.x2 = point.x;
         draft.y2 = point.y;
@@ -1313,12 +1475,17 @@
 
     const candidate = draft;
     draft = null;
+    let placed = null;
     if (candidate && isAnnotationValid(candidate)) {
       pushUndoSnapshot(annotations.slice());
       annotations.push(candidate);
+      placed = candidate;
     }
     updateUndoState();
     render();
+    if (placed && placed.type === 'callout' && Annot.calloutLeader(placed)) {
+      openCalloutLabel(placed);
+    }
   }
 
   function isAnnotationValid(annotation) {
@@ -1439,6 +1606,24 @@
       context.fill();
     } else if (annotation.type === 'callout') {
       const radius = Annot.calloutRadius(annotation.size, scale);
+      const leader = Annot.calloutLeader(annotation);
+      if (leader) {
+        applyShadow(context, style, scale);
+        context.strokeStyle = annotation.color;
+        context.lineWidth = lineWidth;
+        context.lineJoin = 'round';
+        applyStrokeStyle(context, style, lineWidth, scale, 'round');
+        context.beginPath();
+        context.moveTo(leader.x1, leader.y1);
+        context.lineTo(leader.x2, leader.y2);
+        context.stroke();
+        context.setLineDash([]);
+        // A small dot marks where the leader points.
+        context.fillStyle = annotation.color;
+        context.beginPath();
+        context.arc(leader.x2, leader.y2, Math.max(lineWidth * 1.6, 3.5 * scale), 0, Math.PI * 2);
+        context.fill();
+      }
       applyShadow(context, style, scale);
       context.beginPath();
       context.arc(annotation.x, annotation.y, radius, 0, Math.PI * 2);
@@ -1455,6 +1640,18 @@
       context.textBaseline = 'middle';
       context.fillStyle = labelColor;
       context.fillText(String(annotation.number), annotation.x, annotation.y + radius * 0.04);
+      const layout = Annot.calloutLabelLayout(annotation, scale);
+      if (layout) {
+        context.font = `700 ${layout.fontPx}px ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
+        context.textAlign = layout.align;
+        context.textBaseline = layout.baseline;
+        context.lineJoin = 'round';
+        context.lineWidth = Math.max(2, 3.2 * scale);
+        context.strokeStyle = 'rgba(0, 0, 0, 0.62)';
+        context.strokeText(layout.text, layout.x, layout.y);
+        context.fillStyle = annotation.color;
+        context.fillText(layout.text, layout.x, layout.y);
+      }
     } else if (annotation.type === 'pen') {
       context.strokeStyle = annotation.color;
       context.fillStyle = annotation.color;
@@ -1566,7 +1763,9 @@
     const canvasY = clamp((top - sel.y) * scale, 0, canvasH);
 
     textDraft = { x: canvasX, y: canvasY, color, size };
+    labelDraft = null;
     textInputEl.value = '';
+    textInputEl.placeholder = 'Type a label…';
     textInputEl.hidden = false;
     textInputEl.style.left = `${left}px`;
     textInputEl.style.top = `${top}px`;
@@ -1583,16 +1782,68 @@
     });
   }
 
+  /** Text box for the optional label at the end of a callout leader line. */
+  function openCalloutLabel(annotation) {
+    if (!sel || !frame || state !== 'editing' || busy || done) return;
+    const scale = uiScale();
+    // calloutLabelLayout needs text to size the box; use a placeholder for the
+    // empty label while the user types into the input.
+    const layout = Annot.calloutLabelLayout(annotation.label ? annotation : { ...annotation, label: 'Label' }, scale);
+    if (!layout || !layout.box) return;
+    finishText(true);
+    const boxLeft = sel.x + layout.box.x / scale;
+    const boxTop = sel.y + layout.box.y / scale;
+    const boxWidth = layout.box.width / scale;
+    const fontPx = Math.max(12, layout.fontPx / scale);
+    const width = clamp(Math.round(Math.max(130, boxWidth + 28)), 130, Math.min(260, Math.max(130, window.innerWidth - 24)));
+    let left = Math.round(layout.align === 'right' ? boxLeft + boxWidth - width : boxLeft);
+    let top = Math.round(boxTop - 2);
+    left = clamp(left, 8, Math.max(8, window.innerWidth - width - 8));
+    top = clamp(top, 8, Math.max(8, window.innerHeight - (fontPx * 1.6 + 12)));
+    labelDraft = { annotation };
+    textDraft = null;
+    textInputEl.value = '';
+    textInputEl.placeholder = 'Optional label…';
+    textInputEl.hidden = false;
+    textInputEl.style.left = `${left}px`;
+    textInputEl.style.top = `${top}px`;
+    textInputEl.style.width = `${width}px`;
+    textInputEl.style.fontSize = `${fontPx}px`;
+    textInputEl.style.color = annotation.color;
+    textInputEl.style.background = annotation.color.toLowerCase() === '#0b0d12' ? 'rgba(255, 255, 255, 0.86)' : 'rgba(8, 10, 16, 0.78)';
+    updateUndoState();
+    requestAnimationFrame(() => {
+      if (!labelDraft) return;
+      textInputEl.focus({ preventScroll: true });
+      const end = textInputEl.value.length;
+      textInputEl.setSelectionRange(end, end);
+    });
+  }
+
   function finishText(commit) {
     if (textInputEl.hidden) {
       textDraft = null;
+      labelDraft = null;
       return;
     }
     const value = textInputEl.value.trim();
     const current = textDraft;
+    const labelCurrent = labelDraft;
     textInputEl.hidden = true;
     textInputEl.value = '';
+    textInputEl.placeholder = 'Type a label…';
     textDraft = null;
+    labelDraft = null;
+    if (labelCurrent) {
+      // The callout already exists; the label is an optional addition to it.
+      const target = labelCurrent.annotation;
+      if (commit && value && annotations.includes(target)) {
+        annotations = annotations.map((entry) => (entry === target ? { ...entry, label: value } : entry));
+      }
+      if (state === 'editing') updateUndoState();
+      render();
+      return;
+    }
     if (commit && value && current) {
       pushUndoSnapshot(annotations.slice());
       annotations.push({
@@ -1739,13 +1990,21 @@
 
   function onKeyDown(event) {
     if (!textInputEl.hidden) return;
+    const activeTag = event.target && event.target.tagName;
+    const isFormControl = activeTag === 'SELECT' || activeTag === 'INPUT';
+    if (event.target === presetNameEl && event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      savePresetFromCurrent();
+      return;
+    }
     if (stylePanelOpen && event.key === 'Escape') {
       event.preventDefault();
+      if (isFormControl) event.target.blur();
       closeStylePanel();
       return;
     }
-    const activeTag = event.target && event.target.tagName;
-    if (activeTag === 'SELECT' || activeTag === 'INPUT') {
+    if (isFormControl) {
       if (event.key === 'Escape') event.target.blur();
       return;
     }
@@ -1916,6 +2175,35 @@
     colorFormatBtn.addEventListener('click', cycleColorFormat);
     snapToggleBtn.addEventListener('click', toggleSnap);
     refineDoneBtn.addEventListener('click', finishRefine);
+
+    customColorEl.addEventListener('input', onCustomColorInput);
+    customColorEl.addEventListener('change', onCustomColorInput);
+    customColorHexEl.addEventListener('input', onCustomColorHexInput);
+    customColorHexEl.addEventListener('change', onCustomColorHexCommit);
+    customColorHexEl.addEventListener('blur', onCustomColorHexCommit);
+    customColorHexEl.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        onCustomColorHexCommit();
+        customColorHexEl.blur();
+      }
+    });
+    presetSaveBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      savePresetFromCurrent();
+    });
+    presetNameEl.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        event.stopPropagation();
+        savePresetFromCurrent();
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        presetNameEl.value = '';
+        presetNameEl.blur();
+      }
+    });
 
     textInputEl.addEventListener('keydown', onTextKeyDown);
     textInputEl.addEventListener('blur', () => finishText(true));

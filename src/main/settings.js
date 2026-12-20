@@ -4,10 +4,25 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const DEFAULT_HOTKEY = 'F1';
+const DEFAULT_EXTRA_HOTKEYS = Object.freeze({
+  paste: 'F2',
+  togglePins: 'F3',
+  repeatRegion: 'F4'
+});
+const EXTRA_HOTKEY_FIELDS = Object.freeze({
+  paste: 'pasteHotkey',
+  togglePins: 'togglePinsHotkey',
+  repeatRegion: 'repeatRegionHotkey'
+});
 const DEFAULT_SETTINGS = Object.freeze({
   hotkey: DEFAULT_HOTKEY,
+  pasteHotkey: DEFAULT_EXTRA_HOTKEYS.paste,
+  togglePinsHotkey: DEFAULT_EXTRA_HOTKEYS.togglePins,
+  repeatRegionHotkey: DEFAULT_EXTRA_HOTKEYS.repeatRegion,
   saveFolder: '',
-  startOnLogin: false
+  startOnLogin: false,
+  restorePins: true,
+  lastRegion: null
 });
 
 function isValidHotkey(value) {
@@ -17,14 +32,37 @@ function isValidHotkey(value) {
   return Boolean(hotkey) && hotkey.length <= 80;
 }
 
+function normalizeOptionalHotkey(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  if (value === '' || value === false) return '';
+  return isValidHotkey(value) ? value.trim() : fallback;
+}
+
+function normalizeRegion(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const x = Number(raw.x);
+  const y = Number(raw.y);
+  const width = Number(raw.width);
+  const height = Number(raw.height);
+  if (![x, y, width, height].every(Number.isFinite)) return null;
+  if (width < 1 || height < 1 || width > 100000 || height > 100000) return null;
+  if (Math.abs(x) > 1000000 || Math.abs(y) > 1000000) return null;
+  return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
+}
+
 function normalizeSettings(raw) {
   const input = raw && typeof raw === 'object' ? raw : {};
   return {
     hotkey: isValidHotkey(input.hotkey) ? input.hotkey.trim() : DEFAULT_HOTKEY,
+    pasteHotkey: normalizeOptionalHotkey(input.pasteHotkey, DEFAULT_EXTRA_HOTKEYS.paste),
+    togglePinsHotkey: normalizeOptionalHotkey(input.togglePinsHotkey, DEFAULT_EXTRA_HOTKEYS.togglePins),
+    repeatRegionHotkey: normalizeOptionalHotkey(input.repeatRegionHotkey, DEFAULT_EXTRA_HOTKEYS.repeatRegion),
     saveFolder: typeof input.saveFolder === 'string' && !/[\u0000-\u001f\u007f]/.test(input.saveFolder)
       ? input.saveFolder.trim()
       : '',
-    startOnLogin: input.startOnLogin === true
+    startOnLogin: input.startOnLogin === true,
+    restorePins: input.restorePins !== false,
+    lastRegion: normalizeRegion(input.lastRegion)
   };
 }
 
@@ -70,8 +108,11 @@ class SettingsStore {
 
 module.exports = {
   DEFAULT_HOTKEY,
+  DEFAULT_EXTRA_HOTKEYS,
+  EXTRA_HOTKEY_FIELDS,
   DEFAULT_SETTINGS,
   isValidHotkey,
+  normalizeRegion,
   normalizeSettings,
   SettingsStore
 };

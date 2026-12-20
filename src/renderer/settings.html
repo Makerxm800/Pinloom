@@ -44,16 +44,25 @@
         <div class="panel-head">
           <div class="panel-icon"><svg class="icon"><use href="#icon-keyboard"></use></svg></div>
           <div>
-            <h2 id="hotkeyHeading">Global hotkey</h2>
-            <p>Start a region screenshot from any app.</p>
+            <h2 id="hotkeyHeading">Global hotkeys</h2>
+            <p>Use Pinloom from any app. Record a shortcut, or turn optional shortcuts off.</p>
           </div>
         </div>
-        <div class="hotkey-row">
-          <input id="hotkeyInput" class="hotkey-display" type="text" readonly value="F1" aria-label="Current screenshot hotkey" title="Click to record a new shortcut">
-          <button id="recordBtn" class="btn btn-primary" type="button">Record shortcut</button>
-          <button id="resetHotkeyBtn" class="btn btn-quiet" type="button">Reset to F1</button>
+        <div class="hotkey-map">
+          <div class="hotkey-map-row" data-action="capture">
+            <div class="hotkey-map-copy">
+              <strong>Take a screenshot</strong>
+              <span>Start a region screenshot from any app.</span>
+            </div>
+            <input id="hotkeyInput" class="hotkey-display" type="text" readonly value="F1" aria-label="Screenshot hotkey" title="Click to record a new shortcut">
+            <div class="hotkey-map-actions">
+              <button id="recordBtn" class="btn btn-primary" type="button">Record shortcut</button>
+              <button id="resetHotkeyBtn" class="btn btn-quiet" type="button">Reset to F1</button>
+            </div>
+          </div>
+          <div id="extraHotkeys" class="hotkey-map-extra"></div>
         </div>
-        <p id="hotkeyHint" class="hint">Click <strong>Record shortcut</strong>, then press the keys you want. Press Esc to cancel. Use F1–F12 or a combination with Ctrl, Alt, or Cmd. <strong>F2</strong> pastes the clipboard as a pin. If you choose F2 for screenshots, paste stays available from the tray.</p>
+        <p id="hotkeyHint" class="hint">Click <strong>Record shortcut</strong>, then press the keys you want. Press Esc to cancel. Use F1–F12 or a combination with Ctrl, Alt, or Cmd. Every shortcut is optional except the screenshot hotkey.</p>
       </section>
 
       <section class="panel panel-updates" aria-labelledby="updatesHeading">
@@ -115,6 +124,21 @@
           <code id="savePath" class="path-box"></code>
           <button id="chooseFolderBtn" class="btn" type="button">Choose folder</button>
           <button id="resetFolderBtn" class="btn btn-quiet" type="button" title="Use the default save folder">Default</button>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="pinsHeading">
+        <div class="panel-row">
+          <div class="panel-head panel-head-plain">
+            <div>
+              <h2 id="pinsHeading">Restore pins after restart</h2>
+              <p>Reopen pinned windows with the same size, position, rotation, opacity, and groups when Pinloom starts again.</p>
+            </div>
+          </div>
+          <label class="switch" title="Restore pins after restart">
+            <input id="restorePinsToggle" type="checkbox" aria-label="Restore pins after restart" checked>
+            <span class="switch-track"></span>
+          </label>
         </div>
       </section>
 

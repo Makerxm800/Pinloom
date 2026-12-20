@@ -147,6 +147,124 @@ test('eraseAt removes only the annotations touched by the eraser', () => {
   assert.deepEqual(Annot.eraseAt(null, { x: 0, y: 0 }), { remaining: [], removed: 0 });
 });
 
+test('calloutLeader returns the leader segment only for valid leaders', () => {
+  assert.equal(Annot.calloutLeader({ type: 'callout', x: 10, y: 10 }), null);
+  assert.equal(Annot.calloutLeader({ type: 'callout', x: 10, y: 10, leader: { x: 10, y: 10 } }), null);
+  assert.equal(Annot.calloutLeader({ type: 'rect', x: 10, y: 10, leader: { x: 40, y: 40 } }), null);
+  assert.deepEqual(
+    Annot.calloutLeader({ type: 'callout', x: 10, y: 10, leader: { x: 90, y: 30 } }),
+    { x1: 10, y1: 10, x2: 90, y2: 30 }
+  );
+});
+
+test('calloutLabelLayout places the label past the leader end', () => {
+  const right = { type: 'callout', x: 100, y: 100, size: 3, leader: { x: 220, y: 100 }, label: 'Sign in' };
+  const rightLayout = Annot.calloutLabelLayout(right, 1);
+  assert.equal(rightLayout.text, 'Sign in');
+  assert.equal(rightLayout.align, 'left');
+  assert.equal(rightLayout.baseline, 'middle');
+  assert(rightLayout.x > 220, 'label starts past the leader end');
+  assert(rightLayout.box.x >= rightLayout.x - 0.01);
+  assert(rightLayout.box.width > 20 && rightLayout.box.height > 10);
+
+  const left = Annot.calloutLabelLayout({ ...right, leader: { x: 0, y: 100 } }, 1);
+  assert.equal(left.align, 'right');
+  assert(left.box.x + left.box.width <= left.x + 0.01);
+
+  const below = Annot.calloutLabelLayout({ ...right, label: 'Below', leader: { x: 100, y: 240 } }, 1);
+  assert.equal(below.baseline, 'top');
+  assert.equal(below.align, 'center');
+
+  assert.equal(Annot.calloutLabelLayout({ ...right, label: '   ' }, 1), null, 'empty labels are not drawn');
+  assert.equal(Annot.calloutLabelLayout({ type: 'callout', x: 0, y: 0, label: 'No leader' }, 1), null);
+  const scaled = Annot.calloutLabelLayout(right, 2);
+  assert(scaled.fontPx > rightLayout.fontPx);
+});
+
+test('callout bounds and hit-testing include leader line and label', () => {
+  const callout = { type: 'callout', x: 100, y: 100, number: 1, size: 3, leader: { x: 260, y: 100 }, label: 'Details' };
+  const bounds = Annot.annotationBounds(callout, 1);
+  const radius = Annot.calloutRadius(3, 1);
+  assert.equal(bounds.x, 100 - radius);
+  assert(bounds.x + bounds.width > 300, 'bounds cover the leader end and label');
+  assert.equal(Annot.hitTestAnnotation(callout, { x: 180, y: 101 }, 2, 1), true, 'leader line is hit');
+  assert.equal(Annot.hitTestAnnotation(callout, { x: 180, y: 140 }, 2, 1), false);
+  const layout = Annot.calloutLabelLayout(callout, 1);
+  assert.equal(Annot.hitTestAnnotation(callout, { x: layout.box.x + 4, y: layout.box.y + 4 }, 0, 1), true, 'label is hit');
+  const plain = { type: 'callout', x: 100, y: 100, number: 1, size: 3 };
+  assert.equal(Annot.hitTestAnnotation(plain, { x: 180, y: 100 }, 2, 1), false, 'plain callout has no leader hit area');
+});
+
+test('renumberCallouts numbers callouts in reading order', () => {
+  const list = [
+    { type: 'rect', x1: 0, y1: 0, x2: 10, y2: 10 },
+    { type: 'callout', x: 300, y: 200, number: 7 },
+    { type: 'callout', x: 200, y: 50, number: 5 },
+    { type: 'callout', x: 40, y: 56, number: 9 },
+    { type: 'text', x: 0, y: 0, text: 'keep' }
+  ];
+  const result = Annot.renumberCallouts(list, 1);
+  assert.equal(result.changed, true);
+  assert.equal(result.annotations[0], list[0], 'non-callouts are unchanged references');
+  assert.equal(result.annotations[4], list[4]);
+  assert.equal(result.annotations[1].number, 3, 'bottom callout gets the last number');
+  assert.equal(result.annotations[2].number, 2, 'upper-right callout');
+  assert.equal(result.annotations[3].number, 1, 'upper-left callout within row tolerance');
+  assert.equal(list[1].number, 7, 'input list is not mutated');
+
+  const again = Annot.renumberCallouts(result.annotations, 1);
+  assert.equal(again.changed, false);
+  assert.equal(again.annotations[1], result.annotations[1], 'stable lists keep their references');
+  assert.deepEqual(Annot.renumberCallouts(null), { annotations: [], changed: false });
+
+  const rowTolerance = Annot.renumberCallouts([
+    { type: 'callout', x: 10, y: 100, number: 1 },
+    { type: 'callout', x: 200, y: 130, number: 2 }
+  ], 1);
+  assert.equal(rowTolerance.annotations[1].number, 2, 'callouts 30 px apart vertically are separate rows');
+});
+
+test('normalizeHexColor and normalizePreset clean saved presets', () => {
+  assert.equal(Annot.normalizeHexColor('#AABBCC'), '#aabbcc');
+  assert.equal(Annot.normalizeHexColor('red'), null);
+  assert.deepEqual(
+    Annot.normalizePreset({ name: '  Bold   red ', color: '#FF0000', size: 99, line: 'dashed', fill: 'soft', shadow: true }),
+    { name: 'Bold red', color: '#ff0000', size: 10, line: 'dashed', fill: 'soft', shadow: true }
+  );
+  assert.equal(Annot.normalizePreset({ name: '', color: '#ff0000' }), null);
+  assert.equal(Annot.normalizePreset({ name: 'Bad colour', color: 'red' }), null);
+  assert.equal(Annot.normalizePreset(null), null);
+  assert.deepEqual(Annot.normalizePreset({ name: 'Default', color: '#00ff00', size: 'x', line: 'wavy' }), { name: 'Default', color: '#00ff00', size: 3, line: 'solid', fill: 'none', shadow: false });
+});
+
+test('normalizePresets, addPreset and removePreset tolerate bad data', () => {
+  assert.deepEqual(Annot.normalizePresets('not json'), []);
+  assert.deepEqual(Annot.normalizePresets(''), []);
+  assert.deepEqual(Annot.normalizePresets(null), []);
+  const list = Annot.normalizePresets(JSON.stringify([
+    { name: 'One', color: '#111111', size: 3 },
+    { name: 'broken' },
+    { name: 'one', color: '#222222', size: 4 }
+  ]));
+  assert.equal(list.length, 1, 'invalid presets are dropped and duplicates keep the last one');
+  assert.equal(list[0].color, '#222222');
+
+  const added = Annot.addPreset(list, { name: 'Two', color: '#333333', size: 5, line: 'dotted' });
+  assert.equal(added.length, 2);
+  assert.equal(added[0].name, 'Two', 'new presets come first');
+  const replaced = Annot.addPreset(added, { name: 'TWO', color: '#444444', size: 2 });
+  assert.equal(replaced.length, 2);
+  assert.equal(replaced[0].color, '#444444');
+  assert.equal(Annot.addPreset(added, { name: 'No colour' }).length, 2);
+  assert.deepEqual(Annot.removePreset(replaced, 'two').map((entry) => entry.name), ['one']);
+  assert.equal(Annot.removePreset(replaced, 'missing').length, 2);
+  const many = [];
+  for (let index = 0; index < 20; index += 1) {
+    many.push({ name: `Preset ${index}`, color: '#123456', size: 3 });
+  }
+  assert.equal(Annot.normalizePresets(many).length, Annot.PRESET_LIMIT, 'preset list is capped');
+});
+
 test('hit-testing scales with HiDPI scale', () => {
   const callout = { type: 'callout', x: 100, y: 100, number: 1, size: 3 };
   assert.equal(Annot.hitTestAnnotation(callout, { x: 100 + 25, y: 100 }, 0, 1), false);

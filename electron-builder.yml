@@ -14,6 +14,18 @@ files:
 asar: true
 npmRebuild: false
 
+# OCR (tesseract.js worker + core) and barcode decoding (zxing-wasm) load files
+# from disk, so keep the production modules outside the asar archive.
+asarUnpack:
+  - node_modules/**
+
+# The English OCR model ships beside the app for offline text recognition.
+extraResources:
+  - from: assets/tessdata
+    to: tessdata
+    filter:
+      - eng.traineddata
+
 win:
   icon: build/icon.ico
   target:

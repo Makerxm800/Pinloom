@@ -81,6 +81,146 @@
     return Math.max(10 * unit, (11 + value * 1.4) * unit);
   }
 
+  /** Leader line of a callout: from the circle centre to the drag end, or null. */
+  function calloutLeader(annotation) {
+    if (!annotation || annotation.type !== 'callout' || !annotation.leader) return null;
+    const x1 = Number(annotation.x);
+    const y1 = Number(annotation.y);
+    const x2 = Number(annotation.leader.x);
+    const y2 = Number(annotation.leader.y);
+    if (![x1, y1, x2, y2].every(Number.isFinite)) return null;
+    if (Math.hypot(x2 - x1, y2 - y1) < 1) return null;
+    return { x1, y1, x2, y2 };
+  }
+
+  function calloutLabelFont(size, scale = 1) {
+    const value = Math.max(1, Number(size) || 1);
+    const unit = Math.max(0.01, Number(scale) || 1);
+    return Math.max(8, (13 + value * 3) * unit);
+  }
+
+  /**
+   * Text label layout for a callout with a leader line. The label sits just past
+   * the leader end, away from the circle, and aligns outwards.
+   */
+  function calloutLabelLayout(annotation, scale = 1) {
+    if (!annotation || annotation.type !== 'callout') return null;
+    const text = String(annotation.label || '').replace(/\s+/g, ' ').trim();
+    const leader = calloutLeader(annotation);
+    if (!text || !leader) return null;
+    const unit = Math.max(0.01, Number(scale) || 1);
+    const fontPx = calloutLabelFont(annotation.size, unit);
+    const dx = leader.x2 - leader.x1;
+    const dy = leader.y2 - leader.y1;
+    const length = Math.hypot(dx, dy) || 1;
+    const ux = dx / length;
+    const uy = dy / length;
+    const gap = Math.max(4 * unit, fontPx * 0.42);
+    const align = ux > 0.35 ? 'left' : ux < -0.35 ? 'right' : 'center';
+    const baseline = uy > 0.6 ? 'top' : uy < -0.6 ? 'bottom' : 'middle';
+    const width = Math.max(fontPx * 0.6, text.length * fontPx * 0.58);
+    const height = fontPx * 1.25;
+    const anchorX = leader.x2 + ux * gap;
+    const anchorY = leader.y2 + uy * gap;
+    const left = align === 'left' ? anchorX : align === 'right' ? anchorX - width : anchorX - width / 2;
+    const top = baseline === 'top' ? anchorY : baseline === 'bottom' ? anchorY - height : anchorY - height / 2;
+    return { text, x: anchorX, y: anchorY, align, baseline, fontPx, box: { x: left, y: top, width, height } };
+  }
+
+  /**
+   * Renumber callouts in reading order (top-to-bottom rows, then left-to-right)
+   * starting at 1. Returns a new list; non-callouts are kept as they are.
+   */
+  function renumberCallouts(annotations, scale = 1) {
+    const list = Array.isArray(annotations) ? annotations : [];
+    const unit = Math.max(0.01, Number(scale) || 1);
+    const rowTolerance = 12 * unit;
+    const entries = [];
+    list.forEach((annotation, index) => {
+      if (annotation && annotation.type === 'callout') {
+        entries.push({ annotation, index, x: Number(annotation.x) || 0, y: Number(annotation.y) || 0 });
+      }
+    });
+    entries.sort((a, b) => a.y - b.y || a.x - b.x || a.index - b.index);
+    const rows = [];
+    for (const entry of entries) {
+      const lastRow = rows[rows.length - 1];
+      if (lastRow && entry.y - lastRow.y <= rowTolerance) lastRow.items.push(entry);
+      else rows.push({ y: entry.y, items: [entry] });
+    }
+    const numbers = new Map();
+    let next = 1;
+    for (const row of rows) {
+      row.items.sort((a, b) => a.x - b.x || a.index - b.index);
+      for (const item of row.items) numbers.set(item.index, next++);
+    }
+    let changed = false;
+    const result = list.map((annotation, index) => {
+      if (!annotation || annotation.type !== 'callout' || !numbers.has(index)) return annotation;
+      const wanted = numbers.get(index);
+      if (annotation.number === wanted) return annotation;
+      changed = true;
+      return { ...annotation, number: wanted };
+    });
+    return { annotations: result, changed };
+  }
+
+  const PRESET_LIMIT = 12;
+  const PRESET_NAME_MAX = 24;
+
+  function normalizeHexColor(value) {
+    return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : null;
+  }
+
+  /** Clean one saved style preset, or return null when it cannot be used. */
+  function normalizePreset(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const name = String(raw.name == null ? '' : raw.name).replace(/\s+/g, ' ').trim().slice(0, PRESET_NAME_MAX);
+    const color = normalizeHexColor(raw.color);
+    if (!name || !color) return null;
+    const numericSize = Number(raw.size);
+    const size = Number.isFinite(numericSize) ? Math.min(10, Math.max(1, Math.round(numericSize))) : 3;
+    const style = normalizeStyle(raw);
+    return { name, color, size, line: style.line, fill: style.fill, shadow: style.shadow };
+  }
+
+  /** Clean a stored preset list (JSON text or array); corrupt data becomes []. */
+  function normalizePresets(raw) {
+    let source = raw;
+    if (typeof raw === 'string') {
+      if (!raw.trim()) return [];
+      try {
+        source = JSON.parse(raw);
+      } catch {
+        return [];
+      }
+    }
+    if (!Array.isArray(source)) return [];
+    const result = [];
+    for (const item of source) {
+      const preset = normalizePreset(item);
+      if (!preset) continue;
+      const existing = result.findIndex((entry) => entry.name.toLowerCase() === preset.name.toLowerCase());
+      if (existing >= 0) result.splice(existing, 1, preset);
+      else result.push(preset);
+    }
+    return result.slice(-PRESET_LIMIT);
+  }
+
+  /** Add a preset (same name replaces the old one) and keep the newest first. */
+  function addPreset(list, rawPreset) {
+    const preset = normalizePreset(rawPreset);
+    const current = normalizePresets(list);
+    if (!preset) return current;
+    const others = current.filter((entry) => entry.name.toLowerCase() !== preset.name.toLowerCase());
+    return [preset, ...others].slice(0, PRESET_LIMIT);
+  }
+
+  function removePreset(list, name) {
+    const wanted = String(name || '').toLowerCase();
+    return normalizePresets(list).filter((entry) => entry.name.toLowerCase() !== wanted);
+  }
+
   function distanceToSegment(px, py, x1, y1, x2, y2) {
     const dx = x2 - x1;
     const dy = y2 - y1;
@@ -156,7 +296,29 @@
     }
     if (type === 'callout') {
       const radius = calloutRadius(size, unit);
-      return { x: annotation.x - radius, y: annotation.y - radius, width: radius * 2, height: radius * 2 };
+      const leader = calloutLeader(annotation);
+      const layout = calloutLabelLayout(annotation, unit);
+      if (!leader && !(layout && layout.box)) {
+        return { x: annotation.x - radius, y: annotation.y - radius, width: radius * 2, height: radius * 2 };
+      }
+      let minX = annotation.x - radius;
+      let minY = annotation.y - radius;
+      let maxX = annotation.x + radius;
+      let maxY = annotation.y + radius;
+      if (leader) {
+        const pad = Math.max(lineWidth / 2, 4 * unit);
+        minX = Math.min(minX, leader.x2 - pad);
+        minY = Math.min(minY, leader.y2 - pad);
+        maxX = Math.max(maxX, leader.x2 + pad);
+        maxY = Math.max(maxY, leader.y2 + pad);
+      }
+      if (layout && layout.box) {
+        minX = Math.min(minX, layout.box.x);
+        minY = Math.min(minY, layout.box.y);
+        maxX = Math.max(maxX, layout.box.x + layout.box.width);
+        maxY = Math.max(maxY, layout.box.y + layout.box.height);
+      }
+      return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
     }
     return null;
   }
@@ -223,7 +385,18 @@
     }
     if (type === 'callout') {
       const radius = calloutRadius(size, unit) + tol;
-      return Math.hypot(px - annotation.x, py - annotation.y) <= radius;
+      if (Math.hypot(px - annotation.x, py - annotation.y) <= radius) return true;
+      const leader = calloutLeader(annotation);
+      if (leader) {
+        const pad = Math.max(lineWidth / 2, 4 * unit) + tol;
+        if (distanceToSegment(px, py, leader.x1, leader.y1, leader.x2, leader.y2) <= pad) return true;
+      }
+      const layout = calloutLabelLayout(annotation, unit);
+      if (layout && layout.box) {
+        return px >= layout.box.x - tol && px <= layout.box.x + layout.box.width + tol
+          && py >= layout.box.y - tol && py <= layout.box.y + layout.box.height + tol;
+      }
+      return false;
     }
     return false;
   }
@@ -253,6 +426,17 @@
     fillAlpha,
     nextCalloutNumber,
     calloutRadius,
+    calloutLeader,
+    calloutLabelFont,
+    calloutLabelLayout,
+    renumberCallouts,
+    PRESET_LIMIT,
+    PRESET_NAME_MAX,
+    normalizeHexColor,
+    normalizePreset,
+    normalizePresets,
+    addPreset,
+    removePreset,
     distanceToSegment,
     annotationBounds,
     hitTestAnnotation,
