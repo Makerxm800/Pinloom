@@ -16,7 +16,13 @@
     <symbol id="icon-highlighter" viewBox="0 0 24 24"><path d="M12 3.5l7.2 7.2-6 6H8.1l-3.6-3.6L12 3.5z"/><path d="M8.5 14.2l1.6 4.3h7.4"/><path d="M4.5 21h5"/></symbol>
     <symbol id="icon-mosaic" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="9" y="9" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
     <symbol id="icon-blur" viewBox="0 0 24 24"><path d="M4 7.5h16M4 12h16M4 16.5h16" stroke-dasharray="2.5 3.5"/><path d="M7 5.6v13M12 5.6v13M17 5.6v13" opacity=".45"/></symbol>
+    <symbol id="icon-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="6"/></symbol>
+    <symbol id="icon-line" viewBox="0 0 24 24"><path d="M5 19 19 5"/><circle cx="5" cy="19" r="1.4"/><circle cx="19" cy="5" r="1.4"/></symbol>
+    <symbol id="icon-callout" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M10.2 9.6 12 8.2v7.6"/><path d="M10 15.8h4"/></symbol>
+    <symbol id="icon-eraser" viewBox="0 0 24 24"><path d="M8.5 19H20"/><path d="m4.5 14.5 7.2-7.2a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L12 18H8.2l-3.7-3.5z"/><path d="m9.5 9.5 5 5"/></symbol>
     <symbol id="icon-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+    <symbol id="icon-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
+    <symbol id="icon-style" viewBox="0 0 24 24"><path d="M5 7h14"/><circle cx="9" cy="7" r="2"/><path d="M5 12h14"/><circle cx="15" cy="12" r="2"/><path d="M5 17h14"/><circle cx="10" cy="17" r="2"/></symbol>
     <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
     <symbol id="icon-save" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M8 11l4 4 4-4"/><path d="M5 20h14"/></symbol>
     <symbol id="icon-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6z"/><path d="M12 13v7"/></symbol>
@@ -92,12 +98,16 @@
     <div id="toolbar" class="toolbar" role="toolbar" aria-label="Annotation tools" hidden>
       <div class="group tools" role="group" aria-label="Tools">
         <button type="button" class="tool" data-tool="rect" aria-pressed="true" aria-label="Rectangle" title="Rectangle (R)"><svg class="icon"><use href="#icon-rect"></use></svg></button>
+        <button type="button" class="tool" data-tool="ellipse" aria-pressed="false" aria-label="Ellipse" title="Ellipse (O)"><svg class="icon"><use href="#icon-ellipse"></use></svg></button>
+        <button type="button" class="tool" data-tool="line" aria-pressed="false" aria-label="Line" title="Line (L)"><svg class="icon"><use href="#icon-line"></use></svg></button>
         <button type="button" class="tool" data-tool="arrow" aria-pressed="false" aria-label="Arrow" title="Arrow (A)"><svg class="icon"><use href="#icon-arrow"></use></svg></button>
         <button type="button" class="tool" data-tool="pen" aria-pressed="false" aria-label="Pen" title="Freehand pen (P)"><svg class="icon"><use href="#icon-pen"></use></svg></button>
         <button type="button" class="tool" data-tool="text" aria-pressed="false" aria-label="Text label" title="Text label (T)"><svg class="icon"><use href="#icon-text"></use></svg></button>
+        <button type="button" class="tool" data-tool="callout" aria-pressed="false" aria-label="Numbered callout" title="Numbered callout (N)"><svg class="icon"><use href="#icon-callout"></use></svg></button>
         <button type="button" class="tool" data-tool="highlighter" aria-pressed="false" aria-label="Highlighter" title="Highlighter (H)"><svg class="icon"><use href="#icon-highlighter"></use></svg></button>
         <button type="button" class="tool" data-tool="mosaic" aria-pressed="false" aria-label="Mosaic" title="Mosaic block (M)"><svg class="icon"><use href="#icon-mosaic"></use></svg></button>
         <button type="button" class="tool" data-tool="blur" aria-pressed="false" aria-label="Blur" title="Blur block (B)"><svg class="icon"><use href="#icon-blur"></use></svg></button>
+        <button type="button" class="tool" data-tool="eraser" aria-pressed="false" aria-label="Eraser" title="Erase annotations (E)"><svg class="icon"><use href="#icon-eraser"></use></svg></button>
       </div>
 
       <span class="divider" aria-hidden="true"></span>
@@ -124,6 +134,8 @@
       <div class="group edit-group">
         <button type="button" id="adjustBtn" class="tool" aria-label="Adjust area" title="Adjust area pixel by pixel (G)" disabled><svg class="icon"><use href="#icon-crop"></use></svg></button>
         <button type="button" id="undoBtn" class="tool" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg class="icon"><use href="#icon-undo"></use></svg></button>
+        <button type="button" id="redoBtn" class="tool" aria-label="Redo" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled><svg class="icon"><use href="#icon-redo"></use></svg></button>
+        <button type="button" id="styleBtn" class="tool style-btn" aria-label="Shape style" aria-expanded="false" aria-controls="stylePanel" title="Shape style: line, fill and shadow"><svg class="icon"><use href="#icon-style"></use></svg></button>
       </div>
 
       <span class="divider" aria-hidden="true"></span>
@@ -145,6 +157,35 @@
       </div>
     </div>
 
+    <div id="stylePanel" class="style-panel" role="group" aria-label="Shape style" hidden>
+      <div class="style-row">
+        <span class="style-label">Line</span>
+        <div class="segmented" role="group" aria-label="Line style">
+          <button type="button" data-line-style="solid" aria-pressed="true">Solid</button>
+          <button type="button" data-line-style="dashed" aria-pressed="false">Dashed</button>
+          <button type="button" data-line-style="dotted" aria-pressed="false">Dotted</button>
+        </div>
+      </div>
+      <div class="style-row">
+        <span class="style-label">Fill</span>
+        <div class="segmented" role="group" aria-label="Fill style">
+          <button type="button" data-fill-style="none" aria-pressed="true">None</button>
+          <button type="button" data-fill-style="soft" aria-pressed="false">Soft</button>
+          <button type="button" data-fill-style="solid" aria-pressed="false">Solid</button>
+        </div>
+      </div>
+      <div class="style-row">
+        <span class="style-label">Shadow</span>
+        <div class="segmented" role="group" aria-label="Shadow">
+          <button type="button" data-shadow="off" aria-pressed="true">Off</button>
+          <button type="button" data-shadow="on" aria-pressed="false">On</button>
+        </div>
+      </div>
+      <p class="style-hint">Applies to new shapes, lines, arrows and callouts.</p>
+    </div>
+
+    <div id="eraserRing" class="eraser-ring" aria-hidden="true" hidden></div>
+
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   </div>
 
@@ -152,6 +193,7 @@
   <script src="../shared/color.js"></script>
   <script src="../shared/gif.js"></script>
   <script src="../shared/ui-detect.js"></script>
+  <script src="../shared/annotations.js"></script>
   <script src="overlay.js"></script>
 </body>
 </html>

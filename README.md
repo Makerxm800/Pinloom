@@ -52,12 +52,12 @@ pinloom/
 | Main process | Captures each display with `desktopCapturer`, opens one frameless overlay per display, owns global hotkeys, tray, clipboard, pins, history, saves, and updates. |
 | Preloads | Expose only the IPC calls each window needs. No Node access in renderers. |
 | Overlay renderer | Freezes the capture as an image, lets the user select from the live screen or an earlier snip, shows the magnifier/colour HUD, detects UI regions from pixels, and hosts the annotation editor. |
-| Shared modules | Geometry, colour conversion, UI detection, GIF encoding. Pure functions with unit tests. |
+| Shared modules | Geometry, colour conversion, UI detection, GIF encoding, annotation styles, callout numbering, bounds and eraser hit-testing. Pure functions with unit tests. |
 | Storage | Settings JSON, PNG capture history + JPEG thumbnails, and saves. Portable mode keeps everything in `Pinloom-data`. |
 
 ### Phase roadmap
 
-The full product is split into four phases. Phase 1 is complete; the repo already contains working parts of Phases 2 and 3 from the first milestone.
+The full product is split into four phases. Phases 1 and 2 are complete; the repo already contains working parts of Phase 3.
 
 1. **Phase 1 — Core Capture (complete)**
    - Global capture hotkey, one overlay per display, HiDPI-aware pixel mapping.
@@ -69,9 +69,15 @@ The full product is split into four phases. Phase 1 is complete; the repo alread
    - Copy, pin, and save as PNG, JPG, WebP, or GIF.
    - Clipboard image and colour paste as floating pins (F2, tray, or `--paste`).
 
-2. **Phase 2 — Annotations & Redaction (in progress)**
-   - Working now: rectangle, arrow, pen, text, highlighter, mosaic, blur, undo, colour palette, stroke/block size.
-   - Still planned: ellipse, line strip, eraser, numbered callouts, redo, dashed lines, fill/outline, borders and drop shadows, a deeper undo/redo stack.
+2. **Phase 2 — Annotations & Redaction (complete)**
+   - Shapes: rectangle, ellipse, straight line, arrow.
+   - Freehand: pen, text label, numbered callouts, highlighter.
+   - Redaction: mosaic and blur blocks.
+   - Eraser tool removes whole annotations under the cursor (drag to sweep).
+   - Undo and redo stack (buttons plus `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`, `Ctrl+Y`) for drawing, text and erasing.
+   - Style panel for new annotations: line style solid / dashed / dotted, fill none / soft / solid, and an optional drop shadow. Applies to rectangles, ellipses, lines, arrows and callouts.
+   - Colour palette and stroke, text, block or callout size.
+   - Later polish: leader lines and renumbering for callouts, custom colour picker, and saved style presets.
 
 3. **Phase 3 — Floating Paste Windows (in progress)**
    - Working now: clipboard image pins and colour swatch pins, always-on-top frameless windows, drag, resize, mouse-wheel zoom, opacity, close.
@@ -84,7 +90,7 @@ The full product is split into four phases. Phase 1 is complete; the repo alread
 
 ---
 
-## Phase 1 guide
+## Feature guide
 
 ### Default hotkeys
 
@@ -100,9 +106,11 @@ The full product is split into four phases. Phase 1 is complete; the repo alread
 | Selecting | `C` | Copy the colour under the cursor in the current format |
 | Selecting | `Shift+C` | Cycle colour format: HEX → RGB → HSL |
 | Selecting | `Esc` | Cancel capture |
-| Editing | `R` `A` `P` `T` `H` `M` `B` | Rectangle, arrow, pen, text, highlighter, mosaic, blur |
+| Editing | `R` `O` `L` `A` `P` `T` `N` `H` `M` `B` `E` | Rectangle, ellipse, line, arrow, pen, text, numbered callout, highlighter, mosaic, blur, eraser |
 | Editing | `G` | Adjust the selected area pixel by pixel |
-| Editing | `Ctrl/Cmd+Z` | Undo the last annotation |
+| Editing | `Ctrl/Cmd+Z` | Undo the last annotation or eraser step |
+| Editing | `Ctrl/Cmd+Shift+Z` or `Ctrl+Y` | Redo |
+| Editing | Style button (sliders icon) | Open the line / fill / shadow style panel; `Esc` closes it without cancelling the capture |
 | Editing | `Enter` or `Ctrl/Cmd+C` | Copy the image |
 | Editing | `Ctrl/Cmd+S` | Save in the chosen format |
 | Editing | `Ctrl/Cmd+P` | Pin to the screen |
@@ -164,6 +172,14 @@ The **Save as** selector in the annotation toolbar writes:
 | GIF | Static single-frame GIF89a, 216-colour web-safe palette with ordered dithering and LZW compression |
 
 GIF output is a static image; animated GIF support for pins is planned for Phase 3. The selected format also chooses the save dialog filter and extension.
+
+### Annotations, styles and eraser
+
+- **Shapes:** `R` rectangle, `O` ellipse, `L` line, `A` arrow. Drag on the capture to draw. Size controls the stroke width.
+- **Numbered callouts:** press `N` and click (or drag) to place a filled circle. The number starts at 1 and always takes the next number after the highest callout already placed. Erasing a callout does not renumber the others.
+- **Eraser:** press `E` and click or drag over an annotation to remove the whole annotation. A ring follows the cursor. Each eraser drag is one undo step, and redo can restore the removal.
+- **Style panel:** click the sliders button in the toolbar to choose the line style (solid, dashed, dotted), fill (none, soft, solid for rectangles and ellipses), and shadow (on or off). The panel applies to new shapes, lines, arrows and callouts. Text labels keep their own readable shadow. Existing annotations keep the style they were drawn with.
+- **Undo and redo:** the toolbar buttons and keyboard shortcuts cover every drawing, text label and eraser drag. A new action clears the redo stack.
 
 ### History playback and the gallery
 
@@ -257,11 +273,11 @@ Windows and macOS builds are unsigned, so SmartScreen or Gatekeeper may ask for 
 ## Tests
 
 ```bash
-npm test          # unit tests with node:test (93 tests)
+npm test          # unit tests with node:test (107 tests)
 npm run test:e2e  # Electron smoke test on Linux/X11 with xdotool + Playwright
 ```
 
-Unit tests cover geometry, settings, portable paths, history, capture error text, update selection/download/verification, colour parsing/formatting, UI region detection, snapping helpers, and GIF encoding (including an LZW decode round-trip).
+Unit tests cover geometry, settings, portable paths, history, capture error text, update selection/download/verification, colour parsing/formatting, UI region detection, snapping helpers, GIF encoding (including an LZW decode round-trip), and annotation helpers (style normalisation and cycling, dash patterns, fill opacity, callout numbering and radius, bounds, eraser hit-testing and HiDPI scaling).
 
 The end-to-end smoke test (`scripts/e2e-smoke.js`) starts the real Electron app on a Linux X11 display, opens a test window, and drives the app with the real global hotkeys and mouse/keyboard:
 
@@ -270,6 +286,7 @@ The end-to-end smoke test (`scripts/e2e-smoke.js`) starts the real Electron app 
 - Colour copy (`C`) and format cycling (HEX/RGB/HSL)
 - Pixel fine-tuning (arrows, WASD, Shift, Alt) and returning to the editor
 - History playback (`]` / `[`)
+- Phase 2 annotations: style panel state, dashed ellipse with soft fill and shadow, line, two numbered callouts, eraser removal, undo/redo via keyboard and the Redo button, and a rectangle redraw check
 - Saving real PNG, GIF, WebP, and JPEG files and checking their signatures
 - Copy action and image pin creation
 - Clipboard colour paste with F2 and colour swatch window contents
@@ -287,7 +304,10 @@ It needs Linux, a running X server (Xvfb is fine), `xdotool`, and Playwright Chr
 ## Known limits
 
 - **Visual UI detection** is pixel-based (see above); it does not read the OS accessibility tree and may miss custom-drawn controls.
-- **GIF save** is static only in Phase 1.
+- **GIF save** is static only.
+- **Eraser** removes whole annotations; it does not paint away pixels from the screenshot.
+- **Styles** apply to new annotations. There is no selection tool to restyle an annotation after it is drawn (undo and draw again).
+- **Callouts** do not renumber after one is erased; the next callout uses the next number after the highest one in use.
 - **Text and HTML pins** are not enabled yet; clipboard paste currently accepts images and colour values. Animated GIF pins are also Phase 3.
 - **Wayland** screen capture and global shortcuts depend on the desktop portal; if the portal is unavailable, use an X11 session.
 - **macOS** requires Screen Recording permission; unsigned builds may need right-click → Open the first time.

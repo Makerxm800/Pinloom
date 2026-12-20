@@ -426,6 +426,112 @@ async function main() {
   log('copy action ok');
 
   // -------------------------------------------------------------------------
+  // 4b. Phase 2 annotations: styles, ellipse, line, callouts, eraser, redo
+  // -------------------------------------------------------------------------
+  const overlayAnnot = await openCapture();
+  await overlayAnnot.evaluate(() => { if (document.activeElement) document.activeElement.blur(); });
+  await dragSelect(overlayAnnot, { x: 700, y: 520 }, { x: 900, y: 680 });
+  await overlayAnnot.waitForSelector('#toolbar', { state: 'visible', timeout: 4000 });
+  const canvasBox = await overlayAnnot.evaluate(() => {
+    const r = document.getElementById('canvas').getBoundingClientRect();
+    return { x: r.left, y: r.top, width: r.width, height: r.height };
+  });
+  const at = (fx, fy) => ({ x: canvasBox.x + canvasBox.width * fx, y: canvasBox.y + canvasBox.height * fy });
+  const pixelAt = (fx, fy) => overlayAnnot.evaluate(([x, y]) => {
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const px = Math.min(canvas.width - 1, Math.max(0, Math.floor(x * canvas.width)));
+    const py = Math.min(canvas.height - 1, Math.max(0, Math.floor(y * canvas.height)));
+    const data = ctx.getImageData(px, py, 1, 1).data;
+    return [data[0], data[1], data[2], data[3]];
+  }, [fx, fy]);
+  const samePixel = (a, b, tolerance = 12) => Math.abs(a[0] - b[0]) <= tolerance
+    && Math.abs(a[1] - b[1]) <= tolerance && Math.abs(a[2] - b[2]) <= tolerance;
+  const isRed = (pixel) => pixel[0] > 200 && pixel[1] < 130 && pixel[2] < 130;
+  const dragOnCanvas = async (from, to) => {
+    await overlayAnnot.mouse.move(from.x, from.y);
+    await overlayAnnot.mouse.down();
+    await overlayAnnot.mouse.move(to.x, to.y, { steps: 8 });
+    await overlayAnnot.mouse.up();
+  };
+  const baseCentre = await pixelAt(0.35, 0.42);
+
+  await overlayAnnot.click('#styleBtn');
+  await overlayAnnot.waitForSelector('#stylePanel:not([hidden])', { timeout: 3000 });
+  await overlayAnnot.click('[data-line-style="dashed"]');
+  await overlayAnnot.click('[data-fill-style="soft"]');
+  await overlayAnnot.click('[data-shadow="on"]');
+  const styleState = await overlayAnnot.evaluate(() => ({
+    line: document.querySelector('[data-line-style][aria-pressed="true"]').dataset.lineStyle,
+    fill: document.querySelector('[data-fill-style][aria-pressed="true"]').dataset.fillStyle,
+    shadow: document.querySelector('[data-shadow][aria-pressed="true"]').dataset.shadow,
+    expanded: document.getElementById('styleBtn').getAttribute('aria-expanded')
+  }));
+  assert(JSON.stringify(styleState) === JSON.stringify({ line: 'dashed', fill: 'soft', shadow: 'on', expanded: 'true' }), `style panel controls update: ${JSON.stringify(styleState)}`);
+  await overlayAnnot.keyboard.press('Escape');
+  assert(await overlayAnnot.locator('#stylePanel').isHidden(), 'Escape closes the style panel');
+  assert(await overlayAnnot.getAttribute('#overlay', 'data-state') === 'editing', 'closing the style panel does not cancel the capture');
+  log('style panel ok', styleState);
+
+  await overlayAnnot.keyboard.press('o');
+  assert(await overlayAnnot.getAttribute('[data-tool="ellipse"]', 'aria-pressed') === 'true', 'O selects the ellipse tool');
+  await dragOnCanvas(at(0.12, 0.18), at(0.58, 0.66));
+  await waitFor(async () => !(await overlayAnnot.locator('#undoBtn').isDisabled()), 3000);
+  const ellipseCentre = await pixelAt(0.35, 0.42);
+  assert(!samePixel(ellipseCentre, baseCentre), 'soft-filled ellipse changes the centre pixel');
+  assert(await overlayAnnot.locator('#redoBtn').isDisabled(), 'redo is disabled after a new drawing');
+  log('ellipse drawn with dashed outline, soft fill and shadow');
+
+  await overlayAnnot.keyboard.press('l');
+  const lineBefore = await pixelAt(0.78, 0.78);
+  await dragOnCanvas(at(0.60, 0.78), at(0.95, 0.78));
+  const linePixel = await pixelAt(0.78, 0.78);
+  assert(!samePixel(linePixel, lineBefore), 'line changes pixels along its path');
+  log('line drawn');
+
+  await overlayAnnot.keyboard.press('n');
+  const calloutOne = at(0.80, 0.25);
+  const calloutTwo = at(0.80, 0.50);
+  await overlayAnnot.mouse.click(calloutOne.x, calloutOne.y);
+  await overlayAnnot.mouse.click(calloutTwo.x, calloutTwo.y);
+  const calloutSampleX = 0.80 + 10 / canvasBox.width;
+  assert(isRed(await pixelAt(calloutSampleX, 0.25)), 'first callout has a solid colour fill');
+  assert(isRed(await pixelAt(calloutSampleX, 0.50)), 'second callout has a solid colour fill');
+  log('numbered callouts placed');
+
+  await overlayAnnot.keyboard.press('e');
+  assert(await overlayAnnot.getAttribute('[data-tool="eraser"]', 'aria-pressed') === 'true', 'E selects the eraser tool');
+  await overlayAnnot.mouse.move(calloutOne.x, calloutOne.y);
+  assert(await overlayAnnot.locator('#eraserRing').isVisible(), 'eraser ring follows the cursor');
+  await overlayAnnot.mouse.down();
+  await overlayAnnot.mouse.up();
+  assert(!isRed(await pixelAt(calloutSampleX, 0.25)), 'eraser removes the first callout');
+  assert(isRed(await pixelAt(calloutSampleX, 0.50)), 'eraser leaves the second callout');
+
+  await overlayAnnot.keyboard.press('Control+z');
+  await waitFor(async () => isRed(await pixelAt(calloutSampleX, 0.25)), 2500);
+  assert(!(await overlayAnnot.locator('#redoBtn').isDisabled()), 'redo becomes available after undo');
+  await overlayAnnot.click('#redoBtn');
+  await waitFor(async () => !isRed(await pixelAt(calloutSampleX, 0.25)), 2500);
+  await overlayAnnot.keyboard.press('Control+z');
+  await waitFor(async () => isRed(await pixelAt(calloutSampleX, 0.25)), 2500);
+  log('eraser with undo and redo ok');
+
+  await overlayAnnot.keyboard.press('r');
+  const rectBefore = await pixelAt(0.24, 0.83);
+  await dragOnCanvas(at(0.08, 0.72), at(0.40, 0.94));
+  assert(!samePixel(await pixelAt(0.24, 0.83), rectBefore), 'soft-filled rectangle changes its centre pixel');
+  await overlayAnnot.keyboard.press('Control+z');
+  await waitFor(async () => samePixel(await pixelAt(0.24, 0.83), rectBefore), 2500);
+  await overlayAnnot.keyboard.press('Control+Shift+z');
+  await waitFor(async () => !samePixel(await pixelAt(0.24, 0.83), rectBefore), 2500);
+  log('keyboard undo and redo ok');
+
+  const savedAnnot = await saveFromOverlay(overlayAnnot, 'png', 'phase2.png');
+  assert(savedAnnot.buffer.length > 500, 'annotated PNG is saved');
+  log(`phase 2 annotations saved: phase2.png, ${savedAnnot.buffer.length} bytes`);
+
+  // -------------------------------------------------------------------------
   // 5. Pin image, then paste a colour value with F2
   // -------------------------------------------------------------------------
   const overlayPin = await openCapture();

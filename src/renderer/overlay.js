@@ -6,6 +6,7 @@
   const Color = window.PinloomColor;
   const Gif = window.PinloomGif;
   const UIDetect = window.PinloomUIDetect;
+  const Annot = window.PinloomAnnotations;
   const clamp = Geo.clamp;
   const $ = (id) => document.getElementById(id);
 
@@ -23,6 +24,10 @@
   const sizeRangeEl = $('sizeRange');
   const sizeValueEl = $('sizeValue');
   const undoBtn = $('undoBtn');
+  const redoBtn = $('redoBtn');
+  const styleBtn = $('styleBtn');
+  const stylePanelEl = $('stylePanel');
+  const eraserRingEl = $('eraserRing');
   const adjustBtn = $('adjustBtn');
   const copyBtn = $('copyBtn');
   const saveBtn = $('saveBtn');
@@ -50,8 +55,8 @@
   const snapBoxEl = $('snapBox');
   const snapTagEl = $('snapTag');
 
-  const TOOL_SHORTCUTS = { r: 'rect', a: 'arrow', p: 'pen', t: 'text', h: 'highlighter', m: 'mosaic', b: 'blur' };
-  const VALID_TOOLS = Object.values(TOOL_SHORTCUTS);
+  const TOOL_SHORTCUTS = Annot.TOOL_SHORTCUTS;
+  const VALID_TOOLS = Annot.TOOLS;
   const FORMAT_LABELS = { hex: 'HEX', rgb: 'RGB', hsl: 'HSL' };
   const ARROW_STEPS = {
     ArrowLeft: [-1, 0],
@@ -101,9 +106,14 @@
   let canvasW = 0;
   let canvasH = 0;
   let annotations = [];
+  let undoStack = [];
+  let redoStack = [];
   let draft = null;
   let drawing = false;
   let strokePointerId = null;
+  let eraserSession = null;
+  let style = Annot.normalizeStyle();
+  let stylePanelOpen = false;
   let tool = 'rect';
   let color = '#ff453a';
   let size = 3;
@@ -619,7 +629,7 @@
 
   function onOverlayPointerDown(event) {
     if (state !== 'selecting' || event.button !== 0 || frameLoading) return;
-    if (event.target.closest('.toolbar, .toast, .text-input, .frame-nav, .pick-hud, .refine-hud, button, select, label')) return;
+    if (event.target.closest('.toolbar, .style-panel, .toast, .text-input, .frame-nav, .pick-hud, .refine-hud, button, select, label')) return;
     const display = frameDisplayRect();
     const inside = event.clientX >= display.x && event.clientX <= display.x + display.width
       && event.clientY >= display.y && event.clientY <= display.y + display.height;
@@ -791,9 +801,15 @@
     stageEl.hidden = false;
 
     annotations = [];
+    undoStack = [];
+    redoStack = [];
     draft = null;
     drawing = false;
     strokePointerId = null;
+    eraserSession = null;
+    style = Annot.normalizeStyle();
+    closeStylePanel();
+    hideEraserRing();
     rebuildEditorCanvas();
 
     state = 'editing';
@@ -856,13 +872,16 @@
     }
     sizeValueEl.textContent = String(size);
     sizeRangeEl.value = String(size);
-    canvasEl.style.cursor = tool === 'text' ? 'text' : 'crosshair';
+    canvasEl.style.cursor = tool === 'text' ? 'text' : tool === 'eraser' ? 'none' : 'crosshair';
+    updateStyleUi();
+    if (tool !== 'eraser') hideEraserRing();
   }
 
   function setTool(nextTool) {
     if (state !== 'editing' || busy || done) return;
     if (!VALID_TOOLS.includes(nextTool)) return;
     finishText(true);
+    closeStylePanel();
     tool = nextTool;
     applyToolUi();
   }
@@ -882,26 +901,137 @@
   }
 
   function updateUndoState() {
-    undoBtn.disabled = busy || annotations.length === 0;
+    undoBtn.disabled = busy || undoStack.length === 0;
+    redoBtn.disabled = busy || redoStack.length === 0;
     adjustBtn.disabled = busy || annotations.length > 0 || !textInputEl.hidden;
+  }
+
+  function pushUndoSnapshot(snapshot) {
+    undoStack.push(snapshot);
+    if (undoStack.length > 100) undoStack.shift();
+    redoStack = [];
   }
 
   function undoLast() {
     if (busy || done || state !== 'editing') return;
     finishText(true);
-    if (!annotations.length) return;
-    annotations.pop();
+    if (!undoStack.length) return;
+    redoStack.push(annotations.slice());
+    annotations = undoStack.pop();
     draft = null;
     drawing = false;
     strokePointerId = null;
+    eraserSession = null;
     updateUndoState();
     render();
   }
 
+  function redoLast() {
+    if (busy || done || state !== 'editing') return;
+    finishText(true);
+    if (!redoStack.length) return;
+    undoStack.push(annotations.slice());
+    annotations = redoStack.pop();
+    draft = null;
+    drawing = false;
+    strokePointerId = null;
+    eraserSession = null;
+    updateUndoState();
+    render();
+  }
+
+  function updateStyleUi() {
+    for (const button of stylePanelEl.querySelectorAll('[data-line-style]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.lineStyle === style.line));
+    }
+    for (const button of stylePanelEl.querySelectorAll('[data-fill-style]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.fillStyle === style.fill));
+    }
+    for (const button of stylePanelEl.querySelectorAll('[data-shadow]')) {
+      button.setAttribute('aria-pressed', String((button.dataset.shadow === 'on') === style.shadow));
+    }
+    styleBtn.setAttribute('aria-expanded', String(stylePanelOpen));
+  }
+
+  function positionStylePanel() {
+    const rect = styleBtn.getBoundingClientRect();
+    const panelWidth = stylePanelEl.offsetWidth || 244;
+    const panelHeight = stylePanelEl.offsetHeight || 150;
+    const left = clamp(rect.left + rect.width / 2 - panelWidth / 2, 8, Math.max(8, window.innerWidth - panelWidth - 8));
+    let top = rect.top - panelHeight - 8;
+    if (top < 8) top = Math.min(window.innerHeight - panelHeight - 8, rect.bottom + 8);
+    stylePanelEl.style.left = `${Math.round(left)}px`;
+    stylePanelEl.style.top = `${Math.round(Math.max(8, top))}px`;
+  }
+
+  function openStylePanel() {
+    if (state !== 'editing' || busy || done) return;
+    stylePanelOpen = true;
+    stylePanelEl.hidden = false;
+    updateStyleUi();
+    positionStylePanel();
+  }
+
+  function closeStylePanel() {
+    stylePanelOpen = false;
+    stylePanelEl.hidden = true;
+    if (styleBtn) styleBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleStylePanel() {
+    if (stylePanelOpen) closeStylePanel();
+    else openStylePanel();
+  }
+
+  function setLineStyle(value) {
+    if (!Annot.LINE_STYLES.includes(value)) return;
+    style = Annot.normalizeStyle({ ...style, line: value });
+    updateStyleUi();
+  }
+
+  function setFillStyle(value) {
+    if (!Annot.FILL_STYLES.includes(value)) return;
+    style = Annot.normalizeStyle({ ...style, fill: value });
+    updateStyleUi();
+  }
+
+  function setShadow(value) {
+    style = Annot.normalizeStyle({ ...style, shadow: value === true || value === 'on' });
+    updateStyleUi();
+  }
+
+  function onStylePanelClick(event) {
+    const lineButton = event.target.closest('[data-line-style]');
+    if (lineButton) { setLineStyle(lineButton.dataset.lineStyle); return; }
+    const fillButton = event.target.closest('[data-fill-style]');
+    if (fillButton) { setFillStyle(fillButton.dataset.fillStyle); return; }
+    const shadowButton = event.target.closest('[data-shadow]');
+    if (shadowButton) setShadow(shadowButton.dataset.shadow);
+  }
+
+  function updateEraserRing(clientX, clientY) {
+    if (tool !== 'eraser' || state !== 'editing' || busy || done) {
+      hideEraserRing();
+      return;
+    }
+    eraserRingEl.hidden = false;
+    eraserRingEl.style.left = `${clientX}px`;
+    eraserRingEl.style.top = `${clientY}px`;
+  }
+
+  function hideEraserRing() {
+    eraserRingEl.hidden = true;
+  }
+
   function setControlsDisabled(disabled) {
     for (const control of toolbarEl.querySelectorAll('button, input, select')) control.disabled = disabled;
+    for (const control of stylePanelEl.querySelectorAll('button')) control.disabled = disabled;
     toolbarEl.classList.toggle('is-busy', disabled);
     overlayEl.classList.toggle('is-busy', disabled);
+    if (disabled) {
+      closeStylePanel();
+      hideEraserRing();
+    }
     if (!disabled) updateUndoState();
   }
 
@@ -915,6 +1045,8 @@
     if (!actionButton) return;
     if (actionButton === adjustBtn) { beginRefine(); return; }
     if (actionButton === undoBtn) { undoLast(); return; }
+    if (actionButton === redoBtn) { redoLast(); return; }
+    if (actionButton === styleBtn) { toggleStylePanel(); return; }
     if (actionButton === copyBtn) { commitAction('copy'); return; }
     if (actionButton === saveBtn) { commitAction('save'); return; }
     if (actionButton === pinBtn) { commitAction('pin'); }
@@ -934,6 +1066,8 @@
     }
     state = 'refining';
     overlayEl.dataset.state = 'refining';
+    closeStylePanel();
+    hideEraserRing();
     toolbarEl.hidden = true;
     textInputEl.hidden = true;
     refineHudEl.hidden = false;
@@ -1038,26 +1172,77 @@
     };
   }
 
+  function eraserTolerance() {
+    return 8 * uiScale();
+  }
+
+  function eraseAnnotationsAt(point) {
+    if (!eraserSession) return;
+    const result = Annot.eraseAt(annotations, point, eraserTolerance(), uiScale());
+    if (result.removed > 0) {
+      annotations = result.remaining;
+      eraserSession.removed = true;
+      render();
+    }
+  }
+
   function onCanvasPointerDown(event) {
     if (state !== 'editing' || busy || done || event.button !== 0) return;
     if (!textInputEl.hidden) finishText(true);
+    if (stylePanelOpen) closeStylePanel();
     if (tool === 'text') {
       event.preventDefault();
       openTextInput(canvasPoint(event));
       return;
     }
     const point = canvasPoint(event);
+    if (tool === 'eraser') {
+      drawing = true;
+      strokePointerId = event.pointerId;
+      eraserSession = { pointerId: event.pointerId, before: annotations.slice(), removed: false };
+      try { canvasEl.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+      updateEraserRing(event.clientX, event.clientY);
+      event.preventDefault();
+      eraseAnnotationsAt(point);
+      return;
+    }
     drawing = true;
     strokePointerId = event.pointerId;
-    draft = (tool === 'pen' || tool === 'highlighter')
-      ? { type: tool, color, size, points: [point] }
-      : { type: tool, color, size, x1: point.x, y1: point.y, x2: point.x, y2: point.y };
+    if (tool === 'pen' || tool === 'highlighter') {
+      draft = { type: tool, color, size, points: [point], style: Annot.normalizeStyle(style) };
+    } else if (tool === 'callout') {
+      draft = {
+        type: 'callout',
+        x: point.x,
+        y: point.y,
+        number: Annot.nextCalloutNumber(annotations),
+        color,
+        size,
+        style: Annot.normalizeStyle(style)
+      };
+    } else {
+      draft = {
+        type: tool,
+        color,
+        size,
+        x1: point.x,
+        y1: point.y,
+        x2: point.x,
+        y2: point.y,
+        style: Annot.normalizeStyle(style)
+      };
+    }
     try { canvasEl.setPointerCapture(event.pointerId); } catch { /* ignore */ }
     event.preventDefault();
     render();
   }
 
   function onCanvasPointerMove(event) {
+    if (tool === 'eraser') updateEraserRing(event.clientX, event.clientY);
+    if (eraserSession && event.pointerId === eraserSession.pointerId) {
+      eraseAnnotationsAt(canvasPoint(event));
+      return;
+    }
     if (!drawing || !draft || event.pointerId !== strokePointerId) return;
     const point = canvasPoint(event);
     if (draft.type === 'pen' || draft.type === 'highlighter') {
@@ -1065,6 +1250,9 @@
       if (!last || Math.hypot(point.x - last.x, point.y - last.y) >= Math.max(0.5, uiScale() * 0.6)) {
         draft.points.push(point);
       }
+    } else if (draft.type === 'callout') {
+      draft.x = point.x;
+      draft.y = point.y;
     } else {
       draft.x2 = point.x;
       draft.y2 = point.y;
@@ -1073,12 +1261,37 @@
   }
 
   function finishStroke(event) {
+    if (eraserSession && (!event || event.pointerId === eraserSession.pointerId)) {
+      const session = eraserSession;
+      if (event && event.type === 'pointerup') eraseAnnotationsAt(canvasPoint(event));
+      drawing = false;
+      if (event) {
+        try {
+          if (canvasEl.hasPointerCapture(event.pointerId)) canvasEl.releasePointerCapture(event.pointerId);
+        } catch { /* ignore */ }
+      }
+      strokePointerId = null;
+      eraserSession = null;
+      if (event && event.type === 'pointercancel') {
+        annotations = session.before;
+        updateUndoState();
+        render();
+        return;
+      }
+      if (session.removed) pushUndoSnapshot(session.before);
+      updateUndoState();
+      render();
+      return;
+    }
     if (!drawing || !draft || (event && event.pointerId !== strokePointerId)) return;
     if (event && event.type === 'pointerup') {
       const point = canvasPoint(event);
       if (draft.type === 'pen' || draft.type === 'highlighter') {
         const last = draft.points[draft.points.length - 1];
         if (!last || Math.hypot(point.x - last.x, point.y - last.y) > 0.5) draft.points.push(point);
+      } else if (draft.type === 'callout') {
+        draft.x = point.x;
+        draft.y = point.y;
       } else {
         draft.x2 = point.x;
         draft.y2 = point.y;
@@ -1100,7 +1313,10 @@
 
     const candidate = draft;
     draft = null;
-    if (candidate && isAnnotationValid(candidate)) annotations.push(candidate);
+    if (candidate && isAnnotationValid(candidate)) {
+      pushUndoSnapshot(annotations.slice());
+      annotations.push(candidate);
+    }
     updateUndoState();
     render();
   }
@@ -1108,10 +1324,11 @@
   function isAnnotationValid(annotation) {
     const scale = uiScale();
     if (annotation.type === 'pen' || annotation.type === 'highlighter') return annotation.points.length > 0;
-    if (annotation.type === 'arrow') {
+    if (annotation.type === 'callout') return true;
+    if (annotation.type === 'arrow' || annotation.type === 'line') {
       return Math.hypot(annotation.x2 - annotation.x1, annotation.y2 - annotation.y1) >= 4 * scale;
     }
-    if (annotation.type === 'rect' || annotation.type === 'mosaic' || annotation.type === 'blur') {
+    if (annotation.type === 'rect' || annotation.type === 'ellipse' || annotation.type === 'mosaic' || annotation.type === 'blur') {
       return Math.abs(annotation.x2 - annotation.x1) >= 4 * scale && Math.abs(annotation.y2 - annotation.y1) >= 4 * scale;
     }
     return false;
@@ -1126,19 +1343,73 @@
     context.stroke();
   }
 
+  function applyStrokeStyle(context, style, lineWidth, scale, cap = 'butt') {
+    context.setLineDash(Annot.dashPattern(style.line, lineWidth, scale));
+    context.lineCap = style.line === 'dotted' ? 'round' : cap;
+  }
+
+  function applyShadow(context, style, scale) {
+    if (!style.shadow) return;
+    context.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    context.shadowBlur = 8 * scale;
+    context.shadowOffsetY = 3 * scale;
+  }
+
+  function fillShape(context, color, alpha) {
+    if (alpha <= 0) return;
+    const previous = context.globalAlpha;
+    context.globalAlpha = previous * alpha;
+    context.fillStyle = color;
+    context.fill();
+    context.globalAlpha = previous;
+  }
+
   function drawAnnotation(context, annotation, scale) {
     context.save();
     const lineWidth = Math.max(1, annotation.size * scale);
+    const style = Annot.normalizeStyle(annotation.style);
 
     if (annotation.type === 'rect') {
       const x = Math.min(annotation.x1, annotation.x2);
       const y = Math.min(annotation.y1, annotation.y2);
       const width = Math.abs(annotation.x2 - annotation.x1);
       const height = Math.abs(annotation.y2 - annotation.y1);
+      applyShadow(context, style, scale);
+      if (style.fill !== 'none') {
+        context.beginPath();
+        context.rect(x, y, width, height);
+        fillShape(context, annotation.color, Annot.fillAlpha(style.fill));
+      }
       context.strokeStyle = annotation.color;
       context.lineWidth = lineWidth;
       context.lineJoin = 'miter';
+      applyStrokeStyle(context, style, lineWidth, scale, 'butt');
       context.strokeRect(x, y, width, height);
+    } else if (annotation.type === 'ellipse') {
+      const cx = (annotation.x1 + annotation.x2) / 2;
+      const cy = (annotation.y1 + annotation.y2) / 2;
+      const rx = Math.abs(annotation.x2 - annotation.x1) / 2;
+      const ry = Math.abs(annotation.y2 - annotation.y1) / 2;
+      if (rx < 0.5 || ry < 0.5) { context.restore(); return; }
+      applyShadow(context, style, scale);
+      context.beginPath();
+      context.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      if (style.fill !== 'none') fillShape(context, annotation.color, Annot.fillAlpha(style.fill));
+      context.strokeStyle = annotation.color;
+      context.lineWidth = lineWidth;
+      context.lineJoin = 'round';
+      applyStrokeStyle(context, style, lineWidth, scale, 'butt');
+      context.stroke();
+    } else if (annotation.type === 'line') {
+      applyShadow(context, style, scale);
+      context.strokeStyle = annotation.color;
+      context.lineWidth = lineWidth;
+      context.lineJoin = 'round';
+      applyStrokeStyle(context, style, lineWidth, scale, 'round');
+      context.beginPath();
+      context.moveTo(annotation.x1, annotation.y1);
+      context.lineTo(annotation.x2, annotation.y2);
+      context.stroke();
     } else if (annotation.type === 'arrow') {
       const dx = annotation.x2 - annotation.x1;
       const dy = annotation.y2 - annotation.y1;
@@ -1148,15 +1419,17 @@
       const headLength = Math.min(length * 0.65, Math.max(12 * scale, lineWidth * 4));
       const shaftEndX = annotation.x2 - Math.cos(angle) * headLength * 0.86;
       const shaftEndY = annotation.y2 - Math.sin(angle) * headLength * 0.86;
+      applyShadow(context, style, scale);
       context.strokeStyle = annotation.color;
       context.fillStyle = annotation.color;
       context.lineWidth = lineWidth;
-      context.lineCap = 'round';
       context.lineJoin = 'round';
+      applyStrokeStyle(context, style, lineWidth, scale, 'round');
       context.beginPath();
       context.moveTo(annotation.x1, annotation.y1);
       context.lineTo(shaftEndX, shaftEndY);
       context.stroke();
+      context.setLineDash([]);
       const spread = 0.48;
       context.beginPath();
       context.moveTo(annotation.x2, annotation.y2);
@@ -1164,6 +1437,24 @@
       context.lineTo(annotation.x2 - Math.cos(angle + spread) * headLength, annotation.y2 - Math.sin(angle + spread) * headLength);
       context.closePath();
       context.fill();
+    } else if (annotation.type === 'callout') {
+      const radius = Annot.calloutRadius(annotation.size, scale);
+      applyShadow(context, style, scale);
+      context.beginPath();
+      context.arc(annotation.x, annotation.y, radius, 0, Math.PI * 2);
+      context.fillStyle = annotation.color;
+      context.fill();
+      context.shadowColor = 'transparent';
+      context.shadowBlur = 0;
+      context.shadowOffsetY = 0;
+      const parsed = Color && typeof Color.parseColor === 'function' ? Color.parseColor(annotation.color) : null;
+      const labelColor = parsed && typeof Color.textColorFor === 'function' ? Color.textColorFor(parsed) : '#ffffff';
+      const fontPx = Math.max(9, radius * 1.08);
+      context.font = `800 ${fontPx}px ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
+      context.textAlign = 'center';
+      context.textBaseline = 'middle';
+      context.fillStyle = labelColor;
+      context.fillText(String(annotation.number), annotation.x, annotation.y + radius * 0.04);
     } else if (annotation.type === 'pen') {
       context.strokeStyle = annotation.color;
       context.fillStyle = annotation.color;
@@ -1303,13 +1594,15 @@
     textInputEl.value = '';
     textDraft = null;
     if (commit && value && current) {
+      pushUndoSnapshot(annotations.slice());
       annotations.push({
         type: 'text',
         x: current.x,
         y: current.y,
         text: value,
         color: current.color,
-        size: current.size
+        size: current.size,
+        style: Annot.normalizeStyle(style)
       });
     }
     if (state === 'editing') updateUndoState();
@@ -1446,6 +1739,11 @@
 
   function onKeyDown(event) {
     if (!textInputEl.hidden) return;
+    if (stylePanelOpen && event.key === 'Escape') {
+      event.preventDefault();
+      closeStylePanel();
+      return;
+    }
     const activeTag = event.target && event.target.tagName;
     if (activeTag === 'SELECT' || activeTag === 'INPUT') {
       if (event.key === 'Escape') event.target.blur();
@@ -1497,11 +1795,21 @@
     const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
 
     if (modifier && !event.altKey) {
+      if (key === 'z') {
+        event.preventDefault();
+        if (event.shiftKey) redoLast();
+        else undoLast();
+        return;
+      }
+      if (key === 'y') {
+        event.preventDefault();
+        redoLast();
+        return;
+      }
       if (event.shiftKey) return;
       if (key === 'c') { event.preventDefault(); commitAction('copy'); }
       else if (key === 's') { event.preventDefault(); commitAction('save'); }
       else if (key === 'p') { event.preventDefault(); commitAction('pin'); }
-      else if (key === 'z') { event.preventDefault(); undoLast(); }
       return;
     }
     if (modifier || event.altKey) return;
@@ -1525,10 +1833,16 @@
   }
 
   function onWindowBlur() {
+    hideEraserRing();
     if (drawing) {
+      if (eraserSession) {
+        annotations = eraserSession.before;
+        eraserSession = null;
+      }
       drawing = false;
       draft = null;
       strokePointerId = null;
+      updateUndoState();
       render();
     }
     if (state === 'selecting' && selectionDrag) {
@@ -1545,7 +1859,7 @@
       hideHoverAssist();
       return;
     }
-    if (event.target.closest('.frame-nav, .pick-hud, .refine-hud, .toolbar, .toast, .text-input, button, select, label')) {
+    if (event.target.closest('.frame-nav, .pick-hud, .refine-hud, .toolbar, .style-panel, .toast, .text-input, button, select, label')) {
       lastHover = null;
       hideHoverAssist();
       return;
@@ -1582,11 +1896,18 @@
     canvasEl.addEventListener('pointermove', onCanvasPointerMove);
     canvasEl.addEventListener('pointerup', finishStroke);
     canvasEl.addEventListener('pointercancel', finishStroke);
+    canvasEl.addEventListener('pointerleave', hideEraserRing);
     canvasEl.addEventListener('lostpointercapture', (event) => {
       if (drawing && event.pointerId === strokePointerId) finishStroke(null);
     });
 
     toolbarEl.addEventListener('click', onToolbarClick);
+    stylePanelEl.addEventListener('click', onStylePanelClick);
+    window.addEventListener('pointerdown', (event) => {
+      if (!stylePanelOpen) return;
+      if (event.target.closest('#stylePanel, #styleBtn')) return;
+      closeStylePanel();
+    }, true);
     sizeRangeEl.addEventListener('input', () => setSize(sizeRangeEl.value));
 
     framePrevBtn.addEventListener('click', () => cycleFrame(-1));
