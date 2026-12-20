@@ -21,8 +21,9 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsSL "$SRC_PAGE" -o page.html
-          link=$(grep -oE 'https://tmpfiles.org/dl/[0-9]+/[^"]+' page.html | head -1)
+          link=$(grep -oE 'https://tmpfiles.org/dl/[^"'"'"' <>]+' page.html | head -1)
           if [ -z "$link" ]; then echo 'download link not found'; head -20 page.html; exit 1; fi
+          echo "link: $link"
           curl -fsSL "$link" -o src.tar.gz
           ls -la src.tar.gz
           tar -xzf src.tar.gz -C .
