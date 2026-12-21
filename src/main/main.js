@@ -2851,6 +2851,22 @@ function main() {
     ipcMain.on('pin:zoom', (event, deltaY) => {
       zoomPin(getPinForSender(event.sender), deltaY);
     });
+    ipcMain.on('pin:nudge', (event, payload) => {
+      const pin = getPinForSender(event.sender);
+      if (!pin || pin.closed || pin.win.isDestroyed() || pin.track) return;
+      const dx = Number(payload && payload.dx);
+      const dy = Number(payload && payload.dy);
+      if (!Number.isFinite(dx) || !Number.isFinite(dy) || Math.abs(dx) > 20 || Math.abs(dy) > 20 || (!dx && !dy)) return;
+      for (const member of PinGroups.groupMembers(pins.values(), pin)) {
+        if (!member || member.closed || member.win.isDestroyed()) continue;
+        const bounds = member.win.getBounds();
+        member.win.setBounds(Geo.translateBounds(bounds, dx, dy));
+        if (member.thumbnail && member.thumbnailBase) {
+          member.thumbnailBase = Geo.translateBounds(member.thumbnailBase, dx, dy);
+        }
+      }
+      schedulePersistPins();
+    });
     ipcMain.on('pin:opacity', (event, value) => {
       const pin = getPinForSender(event.sender);
       if (!pin) return;

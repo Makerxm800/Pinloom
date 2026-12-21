@@ -82,8 +82,8 @@
     pinEl.classList.add(`kind-${kind}`);
     if (tipEl) {
       tipEl.textContent = kind === 'image' || kind === 'gif'
-        ? 'Drag to move · Scroll to zoom · R rotate · H / V flip'
-        : 'Drag to move · Wheel to zoom';
+        ? 'Drag to move · Arrows nudge · Shift+arrows = 10px · Scroll to zoom · R rotate · H / V flip · T thumbnail · X click-through · G groups'
+        : 'Drag to move · Arrows nudge · Shift+arrows = 10px · Wheel to zoom · T thumbnail · X click-through · G groups';
     }
     if (kind === 'color') {
       mediaEl.hidden = true;
@@ -631,6 +631,15 @@
         return;
       }
       if (!ready || event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target;
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
+        event.preventDefault();
+        const step = event.shiftKey ? 10 : 1;
+        const delta = { ArrowUp: [0, -step], ArrowDown: [0, step], ArrowLeft: [-step, 0], ArrowRight: [step, 0] }[event.key];
+        api.nudge(delta[0], delta[1]);
+        return;
+      }
       const key = event.key.toLowerCase();
       if (key === 'r' && canTransform()) {
         event.preventDefault();
