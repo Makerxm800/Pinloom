@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('pinloomPin', {
   resizeStart: (direction) => ipcRenderer.invoke('pin:resize-start', direction),
   resizeEnd: () => ipcRenderer.send('pin:resize-end'),
   zoom: (deltaY) => ipcRenderer.send('pin:zoom', deltaY),
+  nudge: (dx, dy) => ipcRenderer.send('pin:nudge', { dx, dy }),
   setOpacity: (value) => ipcRenderer.send('pin:opacity', value),
   rotate: (direction) => ipcRenderer.invoke('pin:rotate', direction),
   flip: (axis) => ipcRenderer.invoke('pin:flip', axis),
