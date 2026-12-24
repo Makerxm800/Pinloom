@@ -75,7 +75,7 @@ test('placePin clamps oversized captures to the work area', () => {
     workArea: { x: 0, y: 0, width: 500, height: 300 },
     aspect: 2
   });
-  assert.deepEqual(bounds, { x: 8, y: 8, width: 568, height: 284 });
+  assert.deepEqual(bounds, { x: 8, y: 8, width: 484, height: 242 });
 });
 
 test('placePin fits a tall capture inside a short work area', () => {
@@ -295,4 +295,11 @@ test('flipAxis toggles one axis and translateBounds moves a pin', () => {
   assert.deepEqual(Geo.flipAxis(null, 'v'), { flipH: false, flipV: true });
   assert.deepEqual(Geo.translateBounds({ x: 10, y: 20, width: 100, height: 50 }, 15, -5), { x: 25, y: 15, width: 100, height: 50 });
   assert.deepEqual(Geo.translateBounds({ x: 10, y: 20, width: 100, height: 50 }, 'x', 0), { x: 10, y: 20, width: 100, height: 50 });
+});
+
+test('placePin keeps extreme-aspect pins inside the work area', () => {
+  const wide = Geo.placePin({ desired: { x: 0, y: 0, width: 3000, height: 1000 }, workArea: { x: 0, y: 0, width: 1920, height: 1080 }, aspect: 3 });
+  assert.ok(wide.x + wide.width <= 1912 && wide.y + wide.height <= 1072);
+  const tall = Geo.placePin({ desired: { x: 0, y: 0, width: 120, height: 2400 }, workArea: { x: 0, y: 0, width: 1920, height: 1080 }, aspect: 0.05 });
+  assert.ok(tall.x + tall.width <= 1912 && tall.y + tall.height <= 1072);
 });

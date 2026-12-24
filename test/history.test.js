@@ -58,7 +58,7 @@ test('a new history store is empty and creates its folders', (t) => {
 test('adding captures stores the image, thumbnail and index', (t) => {
   const { store } = makeStore(t, 'pinloom-history-add-');
   const entry = add(store, 'one', 1000, { width: 1280, height: 720 });
-  assert.deepEqual(entry, { id: 'one', createdAt: 1000, width: 1280, height: 720, bytes: PNG_A.length });
+  assert.deepEqual(entry, { id: 'one', createdAt: 1000, width: 1280, height: 720, bytes: PNG_A.length, favorite: false });
   assert.equal(fs.readFileSync(store.imagePath('one')).toString(), PNG_A.toString());
   assert.equal(fs.readFileSync(store.thumbPath('one')).toString(), THUMB.toString());
 
@@ -132,8 +132,8 @@ test('a corrupt or hostile index loads safely', (t) => {
     version: 99,
     entries: [
       { id: '../evil', createdAt: 5000, width: 10, height: 10 },
-      { id: 'good', createdAt: 4000, width: 20, height: 30, bytes: 4 },
-      { id: 'good', createdAt: 3000, width: 20, height: 30, bytes: 4 },
+      { id: 'good', createdAt: 4000, width: 20, height: 30, bytes: 4, favorite: false },
+      { id: 'good', createdAt: 3000, width: 20, height: 30, bytes: 4, favorite: false },
       { id: 'bad-time', createdAt: 'later' },
       null,
       'nope',
@@ -142,8 +142,8 @@ test('a corrupt or hostile index loads safely', (t) => {
   }));
   store.init();
   assert.deepEqual(store.list(), [
-    { id: 'good', createdAt: 4000, width: 20, height: 30, bytes: 4 },
-    { id: 'no-size', createdAt: 1000, width: 0, height: 0, bytes: 0 }
+    { id: 'good', createdAt: 4000, width: 20, height: 30, bytes: 4, favorite: false },
+    { id: 'no-size', createdAt: 1000, width: 0, height: 0, bytes: 0, favorite: false }
   ]);
 });
 
@@ -190,7 +190,7 @@ test('a reopened store reads the saved index', (t) => {
   });
   reopened.init();
   assert.deepEqual(reopened.list(), [
-    { id: 'persisted', createdAt: 4242, width: 640, height: 480, bytes: PNG_A.length }
+    { id: 'persisted', createdAt: 4242, width: 640, height: 480, bytes: PNG_A.length, favorite: false }
   ]);
 });
 

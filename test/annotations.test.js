@@ -270,3 +270,14 @@ test('hit-testing scales with HiDPI scale', () => {
   assert.equal(Annot.hitTestAnnotation(callout, { x: 100 + 25, y: 100 }, 0, 1), false);
   assert.equal(Annot.hitTestAnnotation(callout, { x: 100 + 25, y: 100 }, 0, 2), true);
 });
+
+test('eraseAt removes only the topmost touched annotation', () => {
+  const annotations = [
+    { type: 'rect', x1: 0, y1: 0, x2: 100, y2: 100, size: 3, style: { fill: 'solid' } },
+    { type: 'rect', x1: 10, y1: 10, x2: 90, y2: 90, size: 3, style: { fill: 'solid' } }
+  ];
+  const result = Annot.eraseAt(annotations, { x: 50, y: 50 }, 0, 1);
+  assert.equal(result.removed, 1);
+  assert.equal(result.remaining.length, 1);
+  assert.equal(result.remaining[0].x1, 0);
+});

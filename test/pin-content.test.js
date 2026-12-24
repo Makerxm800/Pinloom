@@ -144,3 +144,11 @@ test('planPaste uses a stable priority order', () => {
   assert.equal(PinContent.planPaste({ hasText: true }), 'text');
   assert.equal(PinContent.planPaste({}), 'none');
 });
+
+test('sanitizeRichText closes self-closed anchors, first href wins, cap holds', () => {
+  assert.equal(PinContent.sanitizeRichText('<a href="https://example.com"/>after'), '<a href="https://example.com" rel="noopener noreferrer nofollow"></a>after');
+  assert.ok(!PinContent.sanitizeRichText('<a href="javascript:alert(1)" href="https://example.com">x</a>').includes('href='));
+  assert.ok(PinContent.sanitizeRichText('x'.repeat(130000)).length <= 120000);
+  assert.equal(PinContent.parseFilePathInput('"C:\\Users\\me\\clip.png"'), 'C:\\Users\\me\\clip.png');
+  assert.equal(PinContent.parseFilePathInput('file://server/share/a.png'), null);
+});

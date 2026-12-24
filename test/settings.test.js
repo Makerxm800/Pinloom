@@ -24,6 +24,8 @@ const BASE = {
   saveFolder: '',
   startOnLogin: false,
   restorePins: true,
+  theme: 'device',
+  captureDelay: 0,
   lastRegion: null
 };
 
@@ -33,7 +35,7 @@ function tempDir(t) {
   return dir;
 }
 
-test('default settings include the hotkey map, restore pins, and no last region', () => {
+test('default settings include the hotkey map, restore pins, device theme, no capture delay, and no last region', () => {
   assert.equal(DEFAULT_HOTKEY, 'F1');
   assert.deepEqual(DEFAULT_EXTRA_HOTKEYS, { paste: 'F2', togglePins: 'F3', repeatRegion: 'F4' });
   assert.deepEqual(DEFAULT_SETTINGS, BASE);
@@ -83,6 +85,8 @@ test('normalizeSettings repairs bad values and drops unknown fields', () => {
     saveFolder: '/tmp/shots',
     startOnLogin: true,
     restorePins: false,
+    theme: 'device',
+    captureDelay: 0,
     lastRegion: { x: 5, y: 6, width: 70, height: 80 }
   });
 
