@@ -46,7 +46,9 @@ jobs:
               dist/*.blockmap
               dist/latest.yml
           - name: macOS
-            os: macos-latest
+            # Pinned, not macos-latest: the newest macOS runner pool can
+            # sit queued for a long time; macos-15 starts reliably.
+            os: macos-15
             command: npm run dist:mac
             artifact: pinloom-macos
             paths: |
