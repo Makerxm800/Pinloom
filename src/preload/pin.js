@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('pinloomPin', {
   recognizeText: () => ipcRenderer.invoke('pin:ocr'),
   scanCodes: () => ipcRenderer.invoke('pin:scan-codes'),
   copyText: (text) => ipcRenderer.invoke('pin:copy-text', text),
+  openExternal: (url) => ipcRenderer.invoke('pin:open-external', url),
   pinText: (text) => ipcRenderer.invoke('pin:pin-text', text),
   getGroupInfo: () => ipcRenderer.invoke('pin:group-info'),
   setGroup: (payload) => ipcRenderer.invoke('pin:group-set', payload),
