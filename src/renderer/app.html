@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pinloom — History</title>
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="icon-camera" viewBox="0 0 24 24"><path d="M4 8.5h3l1.5-2h7L17 8.5h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9.5a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.5"/></symbol>
+    <symbol id="icon-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></symbol>
+    <symbol id="icon-history" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 1 2.5 6"/><path d="M3.5 12H7M3.5 12l2-3.5"/><path d="M12 8v4.5l3 1.8"/></symbol>
+    <symbol id="icon-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="icon-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3H7l3-3-1-6z"/><path d="M12 13v7"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M8 11l4 4 4-4"/><path d="M5 20h14"/></symbol>
+    <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12"/><path d="M10 11v5M14 11v5"/></symbol>
+    <symbol id="icon-image" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M4 17l4.5-4 4 3.5 2.5-2 4.5 3.5"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+    <symbol id="icon-keyboard" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M10 10h.01M13 10h.01M16 10h.01M8 14h8"/></symbol>
+    <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7.5z"/></symbol>
+    <symbol id="icon-box" viewBox="0 0 24 24"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M4 7.5l8 4.5 8-4.5"/><path d="M12 12v9"/></symbol>
+    <symbol id="icon-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3L12 4z"/><path d="M12 10v4.5"/><circle cx="12" cy="17.2" r=".6" fill="currentColor"/></symbol>
+    <symbol id="icon-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".6" fill="currentColor"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.8-3.1M4 4.5v4h4"/><path d="M4 13a8 8 0 0 0 14.8 3.1M20 19.5v-4h-4"/></symbol>
+    <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 3l7 2.5V11c0 4.8-3 8.4-7 10-4-1.6-7-5.2-7-10V5.5L12 3z"/><path d="M9 11.5l2 2 4-4.5"/></symbol>
+    <symbol id="icon-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.5a8 8 0 1 0 11.4 0"/></symbol>
+    <symbol id="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5 5l1.6 1.6M17.4 17.4 19 19M19 5l-1.6 1.6M6.6 17.4 5 19"/></symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></symbol>
+    <symbol id="icon-device" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M9 20.5h6M12 16.5v4"/></symbol>
+    <symbol id="icon-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9L12 3.5z"/></symbol>
+    <symbol id="icon-timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="7.5"/><path d="M12 9.5V13l2.5 1.5M9.5 2.8h5M12 2.8v2.7"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="icon-folder-open" viewBox="0 0 24 24"><path d="M3.5 8a2 2 0 0 1 2-2h4l2 2.2h7a2 2 0 0 1 2 2V10H6.2a2 2 0 0 0-1.9 1.4L3 19a1 1 0 0 0 1 1.3h14.6a2 2 0 0 0 1.9-1.4l1.7-6.4a2 2 0 0 0-1.9-2.5H3.5z"/></symbol>
+  </svg>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <img class="brand-mark" src="../../assets/icons/icon.png" alt="" width="44" height="44">
+        <div class="brand-copy">
+          <h1>Pinloom</h1>
+          <p>Snip. Mark. Pin.</p>
+        </div>
+      </div>
+
+      <button id="captureBtn" class="btn btn-primary capture-cta" type="button" title="Capture a region now">
+        <svg class="icon"><use href="#icon-camera"></use></svg>
+        <span>Take screenshot</span>
+        <kbd id="hotkeyLabel">F1</kbd>
+      </button>
+
+      <nav class="nav" aria-label="Pinloom">
+        <div id="navHistory" class="nav-item is-active" aria-current="page">
+          <svg class="icon"><use href="#icon-history"></use></svg>
+          <span class="nav-copy"><strong>History</strong><small>Recent captures</small></span>
+          <span id="navHistoryCount" class="nav-badge" hidden>0</span>
+        </div>
+      </nav>
+
+      <div class="theme-quick" role="group" aria-label="Theme">
+        <button type="button" class="theme-quick-btn" data-theme-choice="light" aria-pressed="false" title="Light theme">
+          <svg class="icon"><use href="#icon-sun"></use></svg><span>Light</span>
+        </button>
+        <button type="button" class="theme-quick-btn" data-theme-choice="device" aria-pressed="true" title="Device theme — follows your system">
+          <svg class="icon"><use href="#icon-device"></use></svg><span>Device</span>
+        </button>
+        <button type="button" class="theme-quick-btn" data-theme-choice="dark" aria-pressed="false" title="Dark theme">
+          <svg class="icon"><use href="#icon-moon"></use></svg><span>Dark</span>
+        </button>
+      </div>
+
+      <div class="sidebar-card">
+        <div class="sidebar-card-head">
+          <svg class="icon"><use href="#icon-shield"></use></svg>
+          <strong>Private by design</strong>
+        </div>
+        <p>Captures, pins and history stay on this computer. No account, no telemetry.</p>
+        <p class="sidebar-storage" id="storageNote">Stored on this computer</p>
+      </div>
+
+      <footer class="sidebar-footer">
+        <span><span class="privacy-dot"></span>Local only</span>
+        <span>Pinloom <span id="versionLabel">1.0.0</span></span>
+      </footer>
+    </aside>
+
+    <main class="main">
+      <!-- ===================== History view ===================== -->
+      <section id="viewHistory" class="view is-active" aria-labelledby="historyHeading">
+        <header class="view-head">
+          <div>
+            <h2 id="historyHeading">History</h2>
+            <p id="countLabel" class="view-sub">Loading captures…</p>
+          </div>
+          <div class="head-actions">
+            <div class="stat-chips" aria-hidden="true">
+              <span class="stat-chip"><strong id="statCount">0</strong> captures</span>
+              <span class="stat-chip"><strong id="statSize">0 KB</strong> on disk</span>
+            </div>
+            <button id="settingsGearBtn" class="gear-btn" type="button" aria-haspopup="dialog" aria-expanded="false" title="Settings" aria-label="Open settings">
+              <svg class="icon"><use href="#icon-settings"></use></svg>
+              <span id="navSettingsAlert" class="gear-alert" hidden title="A shortcut needs attention"></span>
+            </button>
+          </div>
+        </header>
+
+        <div class="toolbar">
+          <label class="search-box">
+            <svg class="icon"><use href="#icon-search"></use></svg>
+            <input id="searchInput" type="search" placeholder="Search by date or size — e.g. today, 1920" aria-label="Search captures">
+          </label>
+          <div class="filter-chips" role="group" aria-label="Filter captures">
+            <button type="button" id="filterAll" class="filter-chip is-active" aria-pressed="true">All</button>
+            <button type="button" id="filterFavorites" class="filter-chip" aria-pressed="false">
+              <svg class="icon"><use href="#icon-star"></use></svg><span>Favorites</span>
+            </button>
+          </div>
+          <label class="sort-box">
+            <span>Sort</span>
+            <select id="sortSelect" aria-label="Sort captures">
+              <option value="newest" selected>Newest first</option>
+              <option value="oldest">Oldest first</option>
+              <option value="largest">Largest first</option>
+              <option value="smallest">Smallest first</option>
+            </select>
+          </label>
+          <button id="clearBtn" class="btn btn-quiet btn-danger-quiet" type="button" hidden>
+            <svg class="icon"><use href="#icon-trash"></use></svg>
+            <span>Clear history</span>
+          </button>
+        </div>
+
+        <div class="view-scroll">
+          <div id="loadingState" class="skeleton-grid" aria-hidden="true">
+            <div class="skeleton-card"><div class="skeleton-thumb"></div><div class="skeleton-line skeleton-line-wide"></div><div class="skeleton-line"></div></div>
+            <div class="skeleton-card"><div class="skeleton-thumb"></div><div class="skeleton-line skeleton-line-wide"></div><div class="skeleton-line"></div></div>
+            <div class="skeleton-card"><div class="skeleton-thumb"></div><div class="skeleton-line skeleton-line-wide"></div><div class="skeleton-line"></div></div>
+          </div>
+
+          <section id="emptyState" class="empty" hidden>
+            <svg class="empty-art" viewBox="0 0 240 150" aria-hidden="true">
+              <defs>
+                <linearGradient id="empty-glow" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#5b8cff" stop-opacity="0.28"/>
+                  <stop offset="1" stop-color="#8b5cf6" stop-opacity="0.14"/>
+                </linearGradient>
+              </defs>
+              <rect x="26" y="20" width="188" height="110" rx="18" fill="#10141f" stroke="#27314a"/>
+              <rect x="40" y="34" width="160" height="82" rx="11" fill="url(#empty-glow)"/>
+              <path d="M58 60V48h13M182 60V48h-13M58 90v12h13M182 90v12h-13" fill="none" stroke="#7da5ff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+              <rect x="88" y="54" width="64" height="42" rx="8" fill="#1a2237" stroke="#33405e"/>
+              <circle cx="104" cy="69" r="4.5" fill="#ffd60a"/>
+              <path d="M93 89l14-14 10 9 7-7 22 17v2H93z" fill="#5b8cff" opacity="0.85"/>
+              <circle cx="163" cy="97" r="17" fill="#151a29" stroke="#3a4767" stroke-width="1.5"/>
+              <path d="M163 88l5.5 5.5-5.5 9-5.5-9L163 88z" fill="#8b5cf6"/>
+              <circle cx="163" cy="94" r="2.4" fill="#151a29"/>
+            </svg>
+            <h3>No captures yet</h3>
+            <p>Press <kbd id="emptyHotkey">F1</kbd> or select <strong>Take screenshot</strong>, then drag a rectangle. Captures you copy, save, or pin appear here. Press <strong>F2</strong> to paste a clipboard image or colour value as a pin.</p>
+          </section>
+
+          <section id="noResultsState" class="empty empty-compact" hidden>
+            <div class="empty-badge"><svg class="icon"><use href="#icon-search"></use></svg></div>
+            <h3>No captures match</h3>
+            <p>Try a different date or size, or clear the search.</p>
+            <button id="clearSearchBtn" class="btn" type="button">Clear search</button>
+          </section>
+
+          <section id="errorState" class="empty" hidden>
+            <div class="empty-badge"><svg class="icon"><use href="#icon-image"></use></svg></div>
+            <h3>History could not be loaded</h3>
+            <p id="errorText">The history folder is not available.</p>
+            <button id="retryBtn" class="btn btn-primary" type="button">Try again</button>
+          </section>
+
+          <div id="grid" class="grid" role="list" aria-label="Recent captures" hidden></div>
+        </div>
+      </section>
+
+      <!-- ===================== Settings popup ===================== -->
+      <div id="settingsOverlay" class="settings-overlay" hidden>
+      <section id="viewSettings" class="settings-popup" role="dialog" aria-modal="true" aria-labelledby="settingsHeading">
+        <header class="settings-popup-head">
+          <div>
+            <h2 id="settingsHeading">Settings</h2>
+            <p class="view-sub">Changes are saved on this computer, right away.</p>
+          </div>
+          <span class="pill"><span class="privacy-dot"></span>No telemetry</span>
+          <button id="settingsCloseBtn" class="gear-btn settings-close-btn" type="button" title="Close settings (Esc)" aria-label="Close settings">
+            <svg class="icon"><use href="#icon-close"></use></svg>
+          </button>
+        </header>
+
+        <div class="view-scroll settings-scroll">
+          <div id="banner" class="banner" role="alert" hidden>
+            <svg class="icon" id="bannerIcon"><use href="#icon-alert"></use></svg>
+            <div class="banner-copy">
+              <strong id="bannerTitle"></strong>
+              <p id="bannerText"></p>
+            </div>
+          </div>
+
+          <h3 class="section-label">Appearance</h3>
+          <section class="panel" aria-labelledby="themeHeading">
+            <div class="panel-row">
+              <div class="panel-head">
+                <div class="panel-icon"><svg class="icon"><use href="#icon-sun"></use></svg></div>
+                <div>
+                  <h4 id="themeHeading">Theme</h4>
+                  <p>Light, Dark, or Device — Device follows your system theme and changes live when it does.</p>
+                </div>
+              </div>
+            </div>
+            <div class="theme-picker" role="radiogroup" aria-label="Theme">
+              <button type="button" class="theme-option" role="radio" aria-checked="false" data-theme-choice="light">
+                <span class="theme-preview theme-preview-light" aria-hidden="true"><i></i><i></i><i></i></span>
+                <strong>Light</strong><small>Bright and clean</small>
+              </button>
+              <button type="button" class="theme-option" role="radio" aria-checked="true" data-theme-choice="device">
+                <span class="theme-preview theme-preview-device" aria-hidden="true"><i></i><i></i><i></i></span>
+                <strong>Device</strong><small>Follows your system</small>
+              </button>
+              <button type="button" class="theme-option" role="radio" aria-checked="false" data-theme-choice="dark">
+                <span class="theme-preview theme-preview-dark" aria-hidden="true"><i></i><i></i><i></i></span>
+                <strong>Dark</strong><small>Easy on the eyes</small>
+              </button>
+            </div>
+          </section>
+
+          <h3 class="section-label">Shortcuts</h3>
+          <section class="panel" aria-labelledby="hotkeyHeading">
+            <div class="panel-head">
+              <div class="panel-icon"><svg class="icon"><use href="#icon-keyboard"></use></svg></div>
+              <div>
+                <h4 id="hotkeyHeading">Global hotkeys</h4>
+                <p>Use Pinloom from any app, even when this window is closed. Record a shortcut, or turn optional shortcuts off.</p>
+              </div>
+            </div>
+            <div class="hotkey-map">
+              <div class="hotkey-map-row" data-action="capture">
+                <div class="hotkey-map-copy">
+                  <strong>Take a screenshot</strong>
+                  <span>Start a region screenshot from any app. This one is always on.</span>
+                </div>
+                <input id="hotkeyInput" class="hotkey-display" type="text" readonly value="F1" aria-label="Screenshot hotkey" title="Click to record a new shortcut">
+                <div class="hotkey-map-actions">
+                  <button id="recordBtn" class="btn btn-primary" type="button">Record shortcut</button>
+                  <button id="resetHotkeyBtn" class="btn btn-quiet" type="button">Reset to F1</button>
+                </div>
+                <div id="captureHotkeyWarning" class="hotkey-warning" hidden></div>
+              </div>
+              <div id="extraHotkeys" class="hotkey-map-extra"></div>
+            </div>
+            <p id="hotkeyHint" class="hint">Click <strong>Record shortcut</strong>, then press the keys you want. Press Esc to cancel. Use F1–F12 or a combination with Ctrl, Alt, or Cmd. Every shortcut is optional except the screenshot hotkey.</p>
+          </section>
+
+          <h3 class="section-label">General</h3>
+          <section class="panel panel-stack" aria-label="General">
+            <div class="setting-row">
+              <div class="panel-head panel-head-plain">
+                <div class="panel-icon"><svg class="icon"><use href="#icon-power"></use></svg></div>
+                <div>
+                  <h4 id="loginHeading">Start on login</h4>
+                  <p>Open Pinloom hidden in the tray when you sign in, so the hotkeys are ready.</p>
+                </div>
+              </div>
+              <label class="switch" title="Start on login">
+                <input id="loginToggle" type="checkbox" aria-label="Start on login">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+            <p id="loginHint" class="hint" hidden>Start on login is available in installed builds.</p>
+            <div class="setting-divider"></div>
+            <div class="setting-row">
+              <div class="panel-head panel-head-plain">
+                <div class="panel-icon"><svg class="icon"><use href="#icon-pin"></use></svg></div>
+                <div>
+                  <h4 id="pinsHeading">Restore pins after restart</h4>
+                  <p>Reopen pinned windows with the same size, position, rotation, opacity, and groups when Pinloom starts again.</p>
+                </div>
+              </div>
+              <label class="switch" title="Restore pins after restart">
+                <input id="restorePinsToggle" type="checkbox" aria-label="Restore pins after restart" checked>
+                <span class="switch-track"></span>
+              </label>
+            </div>
+            <div class="setting-divider"></div>
+            <div class="setting-row">
+              <div class="panel-head panel-head-plain">
+                <div class="panel-icon"><svg class="icon"><use href="#icon-timer"></use></svg></div>
+                <div>
+                  <h4 id="delayHeading">Capture delay</h4>
+                  <p>Wait a few seconds before the screenshot, so you can open a menu or set up the screen. Press the hotkey again or Cancel to stop.</p>
+                </div>
+              </div>
+              <div class="segmented-control" role="radiogroup" aria-label="Capture delay">
+                <button type="button" role="radio" aria-checked="true" data-delay-choice="0">Off</button>
+                <button type="button" role="radio" aria-checked="false" data-delay-choice="3">3s</button>
+                <button type="button" role="radio" aria-checked="false" data-delay-choice="5">5s</button>
+              </div>
+            </div>
+          </section>
+
+          <h3 class="section-label">Files</h3>
+          <section class="panel" aria-labelledby="saveHeading">
+            <div class="panel-head">
+              <div class="panel-icon"><svg class="icon"><use href="#icon-folder"></use></svg></div>
+              <div>
+                <h4 id="saveHeading">Save folder</h4>
+                <p>The <strong>Save</strong> button writes screenshots here by default. Choose PNG, JPG, WebP or GIF in the capture toolbar.</p>
+              </div>
+            </div>
+            <div class="path-row">
+              <code id="savePath" class="path-box"></code>
+              <button id="openFolderBtn" class="btn" type="button">Open</button>
+              <button id="chooseFolderBtn" class="btn" type="button">Choose folder</button>
+              <button id="resetFolderBtn" class="btn btn-quiet" type="button" title="Use the default save folder">Default</button>
+            </div>
+          </section>
+
+          <section class="panel" aria-labelledby="portableHeading">
+            <div class="panel-row">
+              <div class="panel-head">
+                <div class="panel-icon"><svg class="icon"><use href="#icon-box"></use></svg></div>
+                <div>
+                  <h4 id="portableHeading">Portable mode</h4>
+                  <p>Keep settings, history, and saves in a <code>Pinloom-data</code> folder beside the app instead of your user profile.</p>
+                </div>
+              </div>
+              <label class="switch" title="Portable mode">
+                <input id="portableToggle" type="checkbox" aria-label="Portable mode">
+                <span class="switch-track"></span>
+              </label>
+            </div>
+            <div class="path-row path-row-compact">
+              <span class="path-label">Portable data folder</span>
+              <code id="portablePath" class="path-box"></code>
+            </div>
+            <p id="portableHint" class="hint"></p>
+          </section>
+
+          <h3 class="section-label">Updates</h3>
+          <section class="panel panel-updates" aria-labelledby="updatesHeading">
+            <div class="panel-row">
+              <div class="panel-head">
+                <div class="panel-icon panel-icon-update"><svg class="icon"><use href="#icon-refresh"></use></svg></div>
+                <div>
+                  <h4 id="updatesHeading">Software updates</h4>
+                  <p>Get the newest stable release from GitHub. Pinloom only goes online when you press a button here.</p>
+                </div>
+              </div>
+              <span class="update-version" id="currentVersionPill">v1.0.0</span>
+            </div>
+            <div class="update-body">
+              <p id="updateStatus" class="update-status" role="status" aria-live="polite">Pinloom 1.0.0 is installed.</p>
+              <p id="updateDetail" class="update-detail" hidden></p>
+              <div id="updateProgressWrap" class="update-progress" hidden>
+                <div class="progress-track" id="updateProgressTrack" role="progressbar" aria-label="Update download progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                  <div id="updateProgressBar" class="progress-bar"></div>
+                </div>
+                <span id="updateProgressText" class="progress-text">0%</span>
+              </div>
+              <div class="update-actions">
+                <button id="checkUpdatesBtn" class="btn btn-primary" type="button"><svg class="icon"><use href="#icon-refresh"></use></svg><span>Check for updates</span></button>
+                <button id="downloadUpdateBtn" class="btn btn-primary" type="button" hidden><svg class="icon"><use href="#icon-download"></use></svg><span>Download update</span></button>
+                <button id="installUpdateBtn" class="btn btn-primary" type="button" hidden><svg class="icon"><use href="#icon-box"></use></svg><span>Install update</span></button>
+                <button id="cancelDownloadBtn" class="btn btn-quiet" type="button" hidden>Cancel download</button>
+                <button id="releasePageBtn" class="btn btn-quiet" type="button" hidden>Open release page</button>
+              </div>
+              <p id="updateHint" class="hint" hidden></p>
+            </div>
+          </section>
+
+          <section class="panel panel-about">
+            <img class="about-mark" src="../../assets/icons/icon.png" alt="" width="52" height="52">
+            <div>
+              <h4>Pinloom <span class="version-chip">v<span id="versionLabel2">1.0.0</span></span></h4>
+              <p>Free and open source under the MIT License. Screenshots, settings, pins and history stay on this computer. The only network feature is the manual update check above.</p>
+              <p class="about-meta">Storage: <span id="modeFooter">Profile storage</span></p>
+            </div>
+          </section>
+        </div>
+      </section>
+      </div>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <template id="cardTemplate">
+    <article class="shot" role="listitem">
+      <div class="shot-thumb-wrap">
+        <img class="shot-thumb" alt="" draggable="false">
+        <div class="shot-thumb-fallback" hidden>
+          <svg class="icon"><use href="#icon-image"></use></svg>
+          <span>Preview unavailable</span>
+        </div>
+        <span class="shot-dims"></span>
+      </div>
+      <div class="shot-body">
+        <div class="shot-meta">
+          <time class="shot-time"></time>
+          <span class="shot-format">PNG</span>
+        </div>
+        <div class="shot-submeta">
+          <span class="shot-size"></span>
+        </div>
+        <div class="shot-actions">
+          <button type="button" class="btn btn-sm btn-copy" data-action="copy" title="Copy this capture to the clipboard">
+            <svg class="icon"><use href="#icon-copy"></use></svg><span>Copy</span>
+          </button>
+          <button type="button" class="btn btn-sm btn-pin-soft" data-action="pin" title="Pin this capture to the screen">
+            <svg class="icon"><use href="#icon-pin"></use></svg><span>Pin</span>
+          </button>
+          <span class="shot-actions-spacer"></span>
+          <button type="button" class="icon-btn icon-btn-star" data-action="favorite" aria-label="Mark as favorite" aria-pressed="false" title="Favorite">
+            <svg class="icon"><use href="#icon-star"></use></svg>
+          </button>
+          <button type="button" class="icon-btn" data-action="reveal" aria-label="Show file in folder" title="Show file in folder">
+            <svg class="icon"><use href="#icon-folder-open"></use></svg>
+          </button>
+          <button type="button" class="icon-btn" data-action="save" aria-label="Save as PNG" title="Save as PNG">
+            <svg class="icon"><use href="#icon-download"></use></svg>
+          </button>
+          <button type="button" class="icon-btn icon-btn-danger" data-action="delete" aria-label="Delete capture" title="Delete capture">
+            <svg class="icon"><use href="#icon-trash"></use></svg>
+          </button>
+        </div>
+      </div>
+    </article>
+  </template>
+
+  <script src="app.js"></script>
+  <script src="gallery.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

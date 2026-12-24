@@ -5,8 +5,16 @@
   const $ = (id) => document.getElementById(id);
 
   const captureBtn = $('captureBtn');
-  const settingsBtn = $('settingsBtn');
   const clearBtn = $('clearBtn');
+  const searchInput = $('searchInput');
+  const sortSelect = $('sortSelect');
+  const noResultsState = $('noResultsState');
+  const clearSearchBtn = $('clearSearchBtn');
+  const statCount = $('statCount');
+  const statSize = $('statSize');
+  const navHistoryCount = $('navHistoryCount');
+  const filterAllBtn = $('filterAll');
+  const filterFavoritesBtn = $('filterFavorites');
   const retryBtn = $('retryBtn');
   const gridEl = $('grid');
   const loadingState = $('loadingState');
@@ -26,6 +34,9 @@
   let loadToken = 0;
   let activeOperation = false;
   let toastTimer = null;
+  let searchQuery = '';
+  let sortMode = 'newest';
+  let favoritesOnly = false;
 
   bindEvents();
   api.onHistoryChanged(() => { loadHistory(); });
@@ -39,15 +50,24 @@
 
   function bindEvents() {
     captureBtn.addEventListener('click', () => api.capture());
-    settingsBtn.addEventListener('click', () => api.openSettings());
     retryBtn.addEventListener('click', () => loadHistory());
     clearBtn.addEventListener('click', clearHistory);
     gridEl.addEventListener('click', onGridClick);
-    window.addEventListener('keydown', (event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key === ',') {
-        event.preventDefault();
-        api.openSettings();
-      }
+    searchInput.addEventListener('input', () => {
+      searchQuery = searchInput.value.trim().toLowerCase();
+      render();
+    });
+    sortSelect.addEventListener('change', () => {
+      sortMode = sortSelect.value;
+      render();
+    });
+    filterAllBtn.addEventListener('click', () => setFavoritesOnly(false));
+    filterFavoritesBtn.addEventListener('click', () => setFavoritesOnly(true));
+    clearSearchBtn.addEventListener('click', () => {
+      searchInput.value = '';
+      searchQuery = '';
+      render();
+      searchInput.focus();
     });
   }
 
@@ -85,6 +105,7 @@
       loadingState.hidden = false;
       emptyState.hidden = true;
       errorState.hidden = true;
+      noResultsState.hidden = true;
       gridEl.hidden = true;
     }
     try {
@@ -109,6 +130,7 @@
   function showError(message) {
     loadingState.hidden = true;
     emptyState.hidden = true;
+    noResultsState.hidden = true;
     gridEl.hidden = true;
     clearBtn.hidden = true;
     errorText.textContent = message;
@@ -116,22 +138,81 @@
     countLabel.textContent = 'History unavailable';
   }
 
+  function setFavoritesOnly(value) {
+    favoritesOnly = Boolean(value);
+    filterAllBtn.classList.toggle('is-active', !favoritesOnly);
+    filterAllBtn.setAttribute('aria-pressed', String(!favoritesOnly));
+    filterFavoritesBtn.classList.toggle('is-active', favoritesOnly);
+    filterFavoritesBtn.setAttribute('aria-pressed', String(favoritesOnly));
+    render();
+  }
+
+  function visibleEntries() {
+    let list = entries.slice();
+    if (favoritesOnly) list = list.filter((entry) => entry.favorite);
+    if (searchQuery) {
+      list = list.filter((entry) => {
+        const haystack = [
+          formatDate(entry.createdAt),
+          new Date(entry.createdAt).toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }),
+          entry.width && entry.height ? `${entry.width} × ${entry.height} ${entry.width}x${entry.height}` : '',
+          formatBytes(entry.bytes)
+        ].join(' ').toLowerCase();
+        return searchQuery.split(/\s+/).every((word) => haystack.includes(word));
+      });
+    }
+    if (sortMode === 'oldest') list.sort((a, b) => a.createdAt - b.createdAt);
+    else if (sortMode === 'largest') list.sort((a, b) => (b.bytes || 0) - (a.bytes || 0));
+    else if (sortMode === 'smallest') list.sort((a, b) => (a.bytes || 0) - (b.bytes || 0));
+    else list.sort((a, b) => b.createdAt - a.createdAt);
+    return list;
+  }
+
+  function formatBytes(bytes) {
+    const value = Number(bytes) || 0;
+    if (value < 1024) return `${value} B`;
+    if (value < 1024 * 1024) return `${Math.round(value / 102.4) / 10} KB`;
+    return `${Math.round(value / (1024 * 102.4)) / 10} MB`;
+  }
+
   function render() {
     loadingState.hidden = true;
     errorState.hidden = true;
     gridEl.replaceChildren();
 
+    const visible = visibleEntries();
     const fragment = document.createDocumentFragment();
-    for (const entry of entries) fragment.appendChild(buildCard(entry));
+    visible.forEach((entry, index) => {
+      const card = buildCard(entry);
+      card.style.animationDelay = `${Math.min(index, 11) * 28}ms`;
+      fragment.appendChild(card);
+    });
     gridEl.appendChild(fragment);
 
     const hasEntries = entries.length > 0;
-    gridEl.hidden = !hasEntries;
+    const hasVisible = visible.length > 0;
+    gridEl.hidden = !hasVisible;
     emptyState.hidden = hasEntries;
+    noResultsState.hidden = !(hasEntries && !hasVisible && !favoritesOnly);
     clearBtn.hidden = !hasEntries;
-    countLabel.textContent = hasEntries
-      ? `${entries.length} ${entries.length === 1 ? 'capture' : 'captures'} · newest first`
-      : 'No captures yet';
+    searchInput.disabled = !hasEntries;
+    sortSelect.disabled = !hasEntries;
+
+    const totalBytes = entries.reduce((sum, entry) => sum + (Number(entry.bytes) || 0), 0);
+    statCount.textContent = String(entries.length);
+    statSize.textContent = formatBytes(totalBytes);
+    navHistoryCount.hidden = !hasEntries;
+    navHistoryCount.textContent = String(entries.length);
+
+    if (!hasEntries) {
+      countLabel.textContent = 'No captures yet — your snips will live here.';
+    } else if (favoritesOnly && !hasVisible) {
+      countLabel.textContent = 'No favorites yet — star a capture to keep it here.';
+    } else if (searchQuery || favoritesOnly) {
+      countLabel.textContent = `${visible.length} of ${entries.length} ${entries.length === 1 ? 'capture' : 'captures'} match “${searchInput.value.trim()}”`;
+    } else {
+      countLabel.textContent = `${entries.length} ${entries.length === 1 ? 'capture' : 'captures'} · stored only on this computer`;
+    }
   }
 
   function buildCard(entry) {
@@ -141,6 +222,22 @@
     node.querySelector('.shot-time').textContent = timeLabel;
     node.querySelector('.shot-time').dateTime = new Date(entry.createdAt).toISOString();
     node.querySelector('.shot-dims').textContent = entry.width && entry.height ? `${entry.width} × ${entry.height}` : 'PNG';
+    node.classList.toggle('is-favorite', Boolean(entry.favorite));
+    const starBtn = node.querySelector('[data-action="favorite"]');
+    if (starBtn) {
+      starBtn.classList.toggle('is-active', Boolean(entry.favorite));
+      starBtn.setAttribute('aria-pressed', String(Boolean(entry.favorite)));
+      starBtn.title = entry.favorite ? 'Remove from favorites' : 'Mark as favorite';
+      starBtn.setAttribute('aria-label', entry.favorite ? 'Remove from favorites' : 'Mark as favorite');
+    }
+    const sizeEl = node.querySelector('.shot-size');
+    if (sizeEl) {
+      const megapixels = entry.width && entry.height ? (entry.width * entry.height) / 1000000 : 0;
+      sizeEl.textContent = [
+        entry.bytes ? formatBytes(entry.bytes) : '',
+        megapixels >= 0.1 ? `${Math.round(megapixels * 10) / 10} MP` : ''
+      ].filter(Boolean).join(' · ');
+    }
 
     const img = node.querySelector('.shot-thumb');
     const fallback = node.querySelector('.shot-thumb-fallback');
@@ -203,6 +300,11 @@
           const fileName = String(result.path || '').split(/[\\/]/).pop();
           showToast(fileName ? `Saved as ${fileName}.` : 'Saved.', 'success');
         }
+      } else if (action === 'favorite') {
+        result = await api.toggleFavorite(id);
+        if (result && result.ok) showToast(result.favorite ? 'Added to favorites.' : 'Removed from favorites.', 'success');
+      } else if (action === 'reveal') {
+        result = await api.revealHistory(id);
       } else if (action === 'delete') {
         result = await api.deleteHistory(id);
         if (result && result.ok) showToast('Capture deleted.', 'success');

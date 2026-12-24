@@ -30,6 +30,9 @@
     <symbol id="icon-chev" viewBox="0 0 24 24"><path d="M14.5 6 8.5 12l6 6"/></symbol>
     <symbol id="icon-snap" viewBox="0 0 24 24"><path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9"/><path d="M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9"/><path d="M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15"/><path d="M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/><circle cx="12" cy="12" r="2.2"/></symbol>
     <symbol id="icon-check" viewBox="0 0 24 24"><path d="M5 12.5 10 17l9-10"/></symbol>
+    <symbol id="icon-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18"/><path d="M8.5 6.5 12 3l3.5 3.5M8.5 17.5 12 21l3.5-3.5M6.5 8.5 3 12l3.5 3.5M17.5 8.5 21 12l-3.5 3.5"/></symbol>
+    <symbol id="icon-loupe" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/><path d="M11 8.5v5M8.5 11h5"/></symbol>
+    <symbol id="icon-chev-down" viewBox="0 0 24 24"><path d="M6 9.5 12 15.5l6-6"/></symbol>
   </svg>
 
   <div id="overlay" class="overlay" data-state="loading">
@@ -71,9 +74,15 @@
       </button>
       <button id="colorFormatBtn" type="button" class="pick-format" title="Change colour format (Shift+C)">HEX</button>
       <span class="hud-sep" aria-hidden="true"></span>
-      <button id="snapToggle" type="button" class="pick-toggle is-on" aria-pressed="true" title="Snap to UI elements (S). Hold Alt to bypass.">
+      <button id="snapToggle" type="button" class="pick-toggle is-on" aria-pressed="true" title="Snap to UI elements: on (S). Hold Alt to bypass.">
         <svg class="icon"><use href="#icon-snap"></use></svg>
         <span>Snap</span>
+        <span class="toggle-state" aria-hidden="true"></span>
+      </button>
+      <button id="loupeToggle" type="button" class="pick-toggle is-on" aria-pressed="true" title="Magnifier: on (M while selecting)">
+        <svg class="icon"><use href="#icon-loupe"></use></svg>
+        <span>Magnifier</span>
+        <span class="toggle-state" aria-hidden="true"></span>
       </button>
     </div>
 
@@ -87,9 +96,20 @@
 
     <div id="sizeBadge" class="size-badge" hidden></div>
 
-    <div id="refineHud" class="refine-hud" role="group" aria-label="Adjust selected area" hidden>
-      <span class="refine-title">Adjust area</span>
-      <span class="refine-keys"><kbd>Arrows</kbd> move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> edges <kbd>Alt</kbd> shrink <kbd>Shift</kbd> ×10</span>
+    <div id="refineFrame" class="refine-frame" hidden aria-hidden="true">
+      <span class="refine-handle" data-handle="nw"></span>
+      <span class="refine-handle" data-handle="n"></span>
+      <span class="refine-handle" data-handle="ne"></span>
+      <span class="refine-handle" data-handle="e"></span>
+      <span class="refine-handle" data-handle="se"></span>
+      <span class="refine-handle" data-handle="s"></span>
+      <span class="refine-handle" data-handle="sw"></span>
+      <span class="refine-handle" data-handle="w"></span>
+    </div>
+
+    <div id="refineHud" class="refine-hud" role="group" aria-label="Move or resize selected area" hidden>
+      <span class="refine-title">Move / resize</span>
+      <span class="refine-keys">Drag inside to move · drag edges or corners to resize · <kbd>Arrows</kbd> move <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> edges <kbd>Shift</kbd> ×10</span>
       <button id="refineDoneBtn" type="button" class="btn btn-copy refine-done"><svg class="icon"><use href="#icon-check"></use></svg><span>Done</span><kbd>Enter</kbd></button>
     </div>
 
@@ -136,8 +156,18 @@
 
       <span class="divider" aria-hidden="true"></span>
 
+      <div class="group toggle-group" role="group" aria-label="Selection toggles">
+        <button type="button" id="adjustBtn" class="toggle-btn" aria-pressed="false" aria-label="Move or resize selection" title="Move / resize selection: drag inside to move, drag edges to resize (G)" disabled>
+          <svg class="icon"><use href="#icon-move"></use></svg><span>Move</span><span class="toggle-state" aria-hidden="true"></span>
+        </button>
+        <button type="button" id="snapToggleToolbar" class="toggle-btn is-on" aria-pressed="true" aria-label="Snap to UI elements" title="Snap to UI elements: on (S). Applies while selecting and while moving/resizing.">
+          <svg class="icon"><use href="#icon-snap"></use></svg><span>Snap</span><span class="toggle-state" aria-hidden="true"></span>
+        </button>
+      </div>
+
+      <span class="divider" aria-hidden="true"></span>
+
       <div class="group edit-group">
-        <button type="button" id="adjustBtn" class="tool" aria-label="Adjust area" title="Adjust area pixel by pixel (G)" disabled><svg class="icon"><use href="#icon-crop"></use></svg></button>
         <button type="button" id="undoBtn" class="tool" aria-label="Undo" title="Undo (Ctrl+Z)" disabled><svg class="icon"><use href="#icon-undo"></use></svg></button>
         <button type="button" id="redoBtn" class="tool" aria-label="Redo" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled><svg class="icon"><use href="#icon-redo"></use></svg></button>
         <button type="button" id="styleBtn" class="tool style-btn" aria-label="Shape style" aria-expanded="false" aria-controls="stylePanel" title="Shape style: line, fill and shadow"><svg class="icon"><use href="#icon-style"></use></svg></button>
@@ -145,15 +175,31 @@
 
       <span class="divider" aria-hidden="true"></span>
 
-      <label class="format-control" title="File format used by Save">
-        <span class="format-caption">Save as</span>
-        <select id="formatSelect" aria-label="Save image format">
-          <option value="png">PNG</option>
-          <option value="jpg">JPG</option>
-          <option value="webp">WebP</option>
-          <option value="gif">GIF</option>
-        </select>
-      </label>
+      <div class="format-control">
+        <span class="format-caption" id="formatCaption">Save as</span>
+        <button type="button" id="formatBtn" class="format-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="formatMenu" aria-labelledby="formatCaption formatValue" title="File format used by Save">
+          <span id="formatValue">PNG</span>
+          <svg class="icon format-chev"><use href="#icon-chev-down"></use></svg>
+        </button>
+        <div id="formatMenu" class="format-menu" role="listbox" aria-label="Save image format" hidden>
+          <button type="button" class="format-option is-selected" role="option" aria-selected="true" data-format="png">
+            <span class="format-option-main"><strong>PNG</strong><small>Lossless · best quality</small></span>
+            <svg class="icon format-check"><use href="#icon-check"></use></svg>
+          </button>
+          <button type="button" class="format-option" role="option" aria-selected="false" data-format="jpg">
+            <span class="format-option-main"><strong>JPG</strong><small>Smaller file · photos</small></span>
+            <svg class="icon format-check"><use href="#icon-check"></use></svg>
+          </button>
+          <button type="button" class="format-option" role="option" aria-selected="false" data-format="webp">
+            <span class="format-option-main"><strong>WebP</strong><small>Small + sharp · web</small></span>
+            <svg class="icon format-check"><use href="#icon-check"></use></svg>
+          </button>
+          <button type="button" class="format-option" role="option" aria-selected="false" data-format="gif">
+            <span class="format-option-main"><strong>GIF</strong><small>Static image · 216 colours</small></span>
+            <svg class="icon format-check"><use href="#icon-check"></use></svg>
+          </button>
+        </div>
+      </div>
 
       <div class="group actions">
         <button type="button" id="copyBtn" class="btn btn-copy" title="Copy to clipboard (Enter or Ctrl+C)"><svg class="icon"><use href="#icon-copy"></use></svg><span>Copy</span></button>

@@ -1,6 +1,7 @@
 (() => {
   'use strict';
 
+  document.documentElement.dataset.theme = new URLSearchParams(window.location.search).get('theme') === 'light' ? 'light' : 'dark';
   const api = window.pinloom;
   const Geo = window.PinloomGeometry;
   const Color = window.PinloomColor;
@@ -38,7 +39,12 @@
   const copyBtn = $('copyBtn');
   const saveBtn = $('saveBtn');
   const pinBtn = $('pinBtn');
-  const formatSelectEl = $('formatSelect');
+  const formatBtn = $('formatBtn');
+  const formatMenuEl = $('formatMenu');
+  const formatValueEl = $('formatValue');
+  const snapToggleToolbarBtn = $('snapToggleToolbar');
+  const loupeToggleBtn = $('loupeToggle');
+  const refineFrameEl = $('refineFrame');
 
   const frameNavEl = $('frameNav');
   const framePrevBtn = $('framePrev');
@@ -64,6 +70,7 @@
   const TOOL_SHORTCUTS = Annot.TOOL_SHORTCUTS;
   const VALID_TOOLS = Annot.TOOLS;
   const FORMAT_LABELS = { hex: 'HEX', rgb: 'RGB', hsl: 'HSL' };
+  const FORMAT_NAMES = { png: 'PNG', jpg: 'JPG', webp: 'WebP', gif: 'GIF' };
   const ARROW_STEPS = {
     ArrowLeft: [-1, 0],
     ArrowRight: [1, 0],
@@ -101,6 +108,10 @@
   let detectToken = 0;
   let uiBoxesCss = [];
   let snapEnabled = true;
+  let loupeEnabled = true;
+  let saveFormat = 'png';
+  let formatMenuOpen = false;
+  let refineDrag = null;
   let snapHover = null;
   let lastHover = null;
 
@@ -462,20 +473,45 @@
     snapTagEl.classList.toggle('is-inside', box.y < 34);
   }
 
+  function syncSnapUi() {
+    for (const btn of [snapToggleBtn, snapToggleToolbarBtn]) {
+      if (!btn) continue;
+      btn.classList.toggle('is-on', snapEnabled);
+      btn.setAttribute('aria-pressed', String(snapEnabled));
+      btn.title = snapEnabled
+        ? 'Snap to UI elements: on (S). Hold Alt to bypass while selecting.'
+        : 'Snap to UI elements: off (S)';
+    }
+  }
+
   function toggleSnap() {
-    if (state !== 'selecting') return;
+    if (state !== 'selecting' && state !== 'editing' && state !== 'refining') return;
     snapEnabled = !snapEnabled;
-    snapToggleBtn.classList.toggle('is-on', snapEnabled);
-    snapToggleBtn.setAttribute('aria-pressed', String(snapEnabled));
-    snapToggleBtn.title = snapEnabled
-      ? 'Snap to UI elements: on. Hold Alt to bypass (S)'
-      : 'Snap to UI elements: off (S)';
+    syncSnapUi();
     snapHover = null;
     snapBoxEl.hidden = true;
-    if (snapEnabled && lastHover) {
+    if (snapEnabled && state === 'selecting' && lastHover) {
       updateSnapHoverAt(lastHover.clientX, lastHover.clientY, lastHover.altKey);
     }
-    showToast(snapEnabled ? 'UI snapping on · Hold Alt to bypass' : 'UI snapping off', 'info', 1500);
+    showToast(snapEnabled ? 'Snapping on' : 'Snapping off', 'info', 1300);
+  }
+
+  function syncLoupeUi() {
+    if (!loupeToggleBtn) return;
+    loupeToggleBtn.classList.toggle('is-on', loupeEnabled);
+    loupeToggleBtn.setAttribute('aria-pressed', String(loupeEnabled));
+    loupeToggleBtn.title = loupeEnabled
+      ? 'Magnifier: on (M while selecting)'
+      : 'Magnifier: off (M while selecting)';
+  }
+
+  function toggleLoupe() {
+    if (state !== 'selecting') return;
+    loupeEnabled = !loupeEnabled;
+    syncLoupeUi();
+    if (!loupeEnabled) loupeEl.hidden = true;
+    else if (lastHover) updateLoupeAt(lastHover.clientX, lastHover.clientY);
+    showToast(loupeEnabled ? 'Magnifier on' : 'Magnifier off', 'info', 1300);
   }
 
   // ---------------------------------------------------------------------------
@@ -553,6 +589,17 @@
     }
     const ix = clamp(Math.floor((clientX - display.x) * (frame.width / display.width)), 0, frame.width - 1);
     const iy = clamp(Math.floor((clientY - display.y) * (frame.height / display.height)), 0, frame.height - 1);
+    if (!loupeEnabled) {
+      // Colour picking still works with the magnifier off.
+      const context0 = frame.canvas.getContext('2d', { willReadFrequently: true });
+      try {
+        const pixel0 = context0.getImageData(ix, iy, 1, 1).data;
+        pickedColor = { r: pixel0[0], g: pixel0[1], b: pixel0[2] };
+        updatePickerReadout();
+      } catch { /* keep previous colour */ }
+      loupeEl.hidden = true;
+      return;
+    }
     const context = frame.canvas.getContext('2d', { willReadFrequently: true });
     try {
       const pixel = context.getImageData(ix, iy, 1, 1).data;
@@ -640,7 +687,7 @@
 
   function onOverlayPointerDown(event) {
     if (state !== 'selecting' || event.button !== 0 || frameLoading) return;
-    if (event.target.closest('.toolbar, .style-panel, .toast, .text-input, .frame-nav, .pick-hud, .refine-hud, button, select, label')) return;
+    if (event.target.closest('.toolbar, .style-panel, .toast, .text-input, .frame-nav, .pick-hud, .refine-hud, button, label')) return;
     const display = frameDisplayRect();
     const inside = event.clientX >= display.x && event.clientX <= display.x + display.width
       && event.clientY >= display.y && event.clientY <= display.y + display.height;
@@ -698,7 +745,8 @@
       if (snapped) finalSel = { x: snapped.x, y: snapped.y, width: snapped.width, height: snapped.height };
     }
     sel = finalSel;
-    const tooSmall = finalSel.width < MIN_SELECTION_CSS || finalSel.height < MIN_SELECTION_CSS;
+    const tooSmall = Math.max(finalSel.width, finalSel.height) < MIN_SELECTION_CSS
+      || Math.min(finalSel.width, finalSel.height) < 2;
     if (tooSmall && fallbackBox && !event.altKey) {
       sel = { x: fallbackBox.x, y: fallbackBox.y, width: fallbackBox.width, height: fallbackBox.height };
       finalizeSelection();
@@ -825,6 +873,8 @@
 
     state = 'editing';
     overlayEl.dataset.state = 'editing';
+    syncSnapUi();
+    syncFormatUi();
     applyToolUi();
     updateUndoState();
     positionToolbar();
@@ -913,9 +963,16 @@
   }
 
   function updateUndoState() {
-    undoBtn.disabled = busy || undoStack.length === 0;
-    redoBtn.disabled = busy || redoStack.length === 0;
-    adjustBtn.disabled = busy || annotations.length > 0 || !textInputEl.hidden;
+    undoBtn.disabled = busy || state === 'refining' || undoStack.length === 0;
+    redoBtn.disabled = busy || state === 'refining' || redoStack.length === 0;
+    adjustBtn.disabled = busy || (state !== 'refining' && (annotations.length > 0 || !textInputEl.hidden));
+    adjustBtn.classList.toggle('is-on', state === 'refining');
+    adjustBtn.setAttribute('aria-pressed', String(state === 'refining'));
+    adjustBtn.title = state === 'refining'
+      ? 'Move / resize: on. Click or press Enter to finish (G)'
+      : annotations.length > 0
+        ? 'Move / resize selection (undo annotations first) (G)'
+        : 'Move / resize selection: drag inside to move, drag edges to resize (G)';
   }
 
   function pushUndoSnapshot(snapshot) {
@@ -1168,7 +1225,8 @@
   }
 
   function setControlsDisabled(disabled) {
-    for (const control of toolbarEl.querySelectorAll('button, input, select')) control.disabled = disabled;
+    for (const control of toolbarEl.querySelectorAll('button, input')) control.disabled = disabled;
+    if (disabled) closeFormatMenu();
     for (const control of stylePanelEl.querySelectorAll('button, input')) control.disabled = disabled;
     toolbarEl.classList.toggle('is-busy', disabled);
     overlayEl.classList.toggle('is-busy', disabled);
@@ -1179,15 +1237,81 @@
     if (!disabled) updateUndoState();
   }
 
+  function syncFormatUi() {
+    formatValueEl.textContent = FORMAT_NAMES[saveFormat] || 'PNG';
+    for (const option of formatMenuEl.querySelectorAll('[data-format]')) {
+      const selected = option.dataset.format === saveFormat;
+      option.classList.toggle('is-selected', selected);
+      option.setAttribute('aria-selected', String(selected));
+    }
+  }
+
+  function openFormatMenu() {
+    if (busy || done) return;
+    closeStylePanel();
+    formatMenuOpen = true;
+    formatMenuEl.hidden = false;
+    formatBtn.setAttribute('aria-expanded', 'true');
+    // Open upward unless the toolbar sits near the top of the screen.
+    const rect = toolbarEl.getBoundingClientRect();
+    formatMenuEl.classList.toggle('opens-down', rect.top < 250);
+    syncFormatUi();
+    const selected = formatMenuEl.querySelector('.format-option.is-selected');
+    if (selected) selected.focus();
+  }
+
+  function closeFormatMenu() {
+    formatMenuOpen = false;
+    formatMenuEl.hidden = true;
+    formatBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function setSaveFormat(format) {
+    saveFormat = normalizeFormat(format);
+    syncFormatUi();
+    closeFormatMenu();
+    formatBtn.focus();
+    showToast(`Save format: ${FORMAT_NAMES[saveFormat]}`, 'info', 1200);
+  }
+
+  function onFormatMenuKeyDown(event) {
+    const options = [...formatMenuEl.querySelectorAll('[data-format]')];
+    const index = options.indexOf(document.activeElement);
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeFormatMenu();
+      formatBtn.focus();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const next = event.key === 'ArrowDown'
+        ? options[(index + 1) % options.length]
+        : options[(index - 1 + options.length) % options.length];
+      next.focus();
+    } else if ((event.key === 'Enter' || event.key === ' ') && index >= 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      setSaveFormat(options[index].dataset.format);
+    } else if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      (event.key === 'Home' ? options[0] : options[options.length - 1]).focus();
+    }
+  }
+
   function onToolbarClick(event) {
     if (event.target.closest('.format-control')) return;
+    if (event.target.closest('#snapToggleToolbar')) { toggleSnap(); return; }
     const toolButton = event.target.closest('[data-tool]');
     if (toolButton) { setTool(toolButton.dataset.tool); return; }
     const swatch = event.target.closest('[data-color]');
     if (swatch) { setColor(swatch.dataset.color); return; }
     const actionButton = event.target.closest('button');
     if (!actionButton) return;
-    if (actionButton === adjustBtn) { beginRefine(); return; }
+    if (actionButton === adjustBtn) {
+      if (state === 'refining') finishRefine();
+      else beginRefine();
+      return;
+    }
     if (actionButton === undoBtn) { undoLast(); return; }
     if (actionButton === redoBtn) { redoLast(); return; }
     if (actionButton === styleBtn) { toggleStylePanel(); return; }
@@ -1200,39 +1324,201 @@
   // Pixel fine-tuning (Adjust area)
   // ---------------------------------------------------------------------------
 
+  function positionRefineFrame() {
+    if (!sel || state !== 'refining') {
+      refineFrameEl.hidden = true;
+      return;
+    }
+    refineFrameEl.hidden = false;
+    refineFrameEl.style.left = `${sel.x}px`;
+    refineFrameEl.style.top = `${sel.y}px`;
+    refineFrameEl.style.width = `${sel.width}px`;
+    refineFrameEl.style.height = `${sel.height}px`;
+  }
+
+  function applyRefineUi() {
+    const refining = state === 'refining';
+    overlayEl.classList.toggle('is-refining', refining);
+    // Annotation controls pause while moving/resizing; Move, Snap and the
+    // Copy/Save/Pin actions stay live so the toggle state is always visible.
+    for (const control of toolbarEl.querySelectorAll('[data-tool], [data-color], #customColor, #customColorHex, #sizeRange, #undoBtn, #redoBtn, #styleBtn')) {
+      control.disabled = refining || busy;
+    }
+    positionRefineFrame();
+    updateUndoState();
+  }
+
   function beginRefine() {
     if (state !== 'editing' || busy || done || !sel) return;
     finishText(true);
     if (drawing) finishStroke(null);
     if (annotations.length > 0) {
-      showToast('Undo your annotations before adjusting the area.', 'warn', 2800);
+      showToast('Undo your annotations before moving the area.', 'warn', 2800);
       return;
     }
+    redoStack = [];
     state = 'refining';
     overlayEl.dataset.state = 'refining';
+    if (snapEnabled && frame && !uiBoxesCss.length) scheduleDetection(frame);
     closeStylePanel();
+    closeFormatMenu();
     hideEraserRing();
-    toolbarEl.hidden = true;
     textInputEl.hidden = true;
     refineHudEl.hidden = false;
     rebuildEditorCanvas();
+    applyRefineUi();
+    positionToolbar();
     showSizeBadge(sel);
   }
 
   function finishRefine() {
     if (state !== 'refining') return;
+    refineDrag = null;
+    overlayEl.style.cursor = '';
     state = 'editing';
     overlayEl.dataset.state = 'editing';
     refineHudEl.hidden = true;
+    refineFrameEl.hidden = true;
     hideSizeBadge();
     if (!frame || !sel) return;
     rebuildEditorCanvas();
+    applyRefineUi();
     applyToolUi();
     updateUndoState();
     positionToolbar();
   }
 
+  function refineZoneAt(clientX, clientY) {
+    if (!sel) return null;
+    const edge = Math.max(4, Math.min(14, Math.floor(Math.min(sel.width, sel.height) / 3)));
+    const left = sel.x;
+    const top = sel.y;
+    const right = sel.x + sel.width;
+    const bottom = sel.y + sel.height;
+    const nearLeft = Math.abs(clientX - left) <= edge;
+    const nearRight = Math.abs(clientX - right) <= edge;
+    const nearTop = Math.abs(clientY - top) <= edge;
+    const nearBottom = Math.abs(clientY - bottom) <= edge;
+    const insideX = clientX > left - edge && clientX < right + edge;
+    const insideY = clientY > top - edge && clientY < bottom + edge;
+    if (!insideX || !insideY) return null;
+    let zone = '';
+    if (nearTop) zone += 'n';
+    else if (nearBottom) zone += 's';
+    if (nearLeft) zone += 'w';
+    else if (nearRight) zone += 'e';
+    return zone || 'move';
+  }
+
+  function refineCursor(zone) {
+    if (!zone) return 'crosshair';
+    if (zone === 'move') return 'move';
+    return `${zone}-resize`;
+  }
+
+  function snapEdge(value, axis, span = null) {
+    if (!snapEnabled || !uiBoxesCss.length) return value;
+    let best = value;
+    let bestDist = SNAP_TOLERANCE + 2;
+    for (const box of uiBoxesCss) {
+      if (span) {
+        const boxStart = axis === 'x' ? box.y : box.x;
+        const boxEnd = boxStart + (axis === 'x' ? box.height : box.width);
+        if (boxEnd < span.start || boxStart > span.end) continue;
+      }
+      const edges = axis === 'x' ? [box.x, box.x + box.width] : [box.y, box.y + box.height];
+      for (const edgeValue of edges) {
+        const dist = Math.abs(edgeValue - value);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = edgeValue;
+        }
+      }
+    }
+    return best;
+  }
+
+  function onRefinePointerDown(event) {
+    if (state !== 'refining' || busy || done || event.button !== 0) return false;
+    if (event.target.closest('.toolbar, .style-panel, .refine-hud, .toast, button, input')) return false;
+    const zone = refineZoneAt(event.clientX, event.clientY);
+    if (!zone) return false;
+    try { overlayEl.setPointerCapture(event.pointerId); } catch { /* ignore */ }
+    refineDrag = {
+      pointerId: event.pointerId,
+      zone,
+      startX: event.clientX,
+      startY: event.clientY,
+      startSel: { ...sel }
+    };
+    event.preventDefault();
+    return true;
+  }
+
+  function onRefinePointerMove(event) {
+    if (state !== 'refining') return;
+    if (!refineDrag) {
+      if (!event.target.closest('.toolbar, .refine-hud, button, input')) {
+        overlayEl.style.cursor = refineCursor(refineZoneAt(event.clientX, event.clientY));
+      }
+      return;
+    }
+    if (event.pointerId !== refineDrag.pointerId || !frame) return;
+    const display = frameDisplayRect();
+    const unitX = display.width / frame.width;
+    const unitY = display.height / frame.height;
+    const minWidth = MIN_CROP_PIXELS * unitX;
+    const minHeight = MIN_CROP_PIXELS * unitY;
+    const minX = display.x;
+    const minY = display.y;
+    const maxX = display.x + display.width;
+    const maxY = display.y + display.height;
+    const start = refineDrag.startSel;
+    const dx = event.clientX - refineDrag.startX;
+    const dy = event.clientY - refineDrag.startY;
+    let left = start.x;
+    let top = start.y;
+    let right = start.x + start.width;
+    let bottom = start.y + start.height;
+    const zone = refineDrag.zone;
+    const snap = (value, axis, span) => (event.altKey ? value : snapEdge(value, axis, span));
+    if (zone === 'move') {
+      const width = right - left;
+      const height = bottom - top;
+      left = snap(start.x + dx, 'x', { start: top, end: bottom });
+      top = snap(start.y + dy, 'y', { start: left, end: right });
+      // Snapping one edge must not change the size.
+      if (Math.abs(left - (start.x + dx)) > SNAP_TOLERANCE + 2) left = start.x + dx;
+      if (Math.abs(top - (start.y + dy)) > SNAP_TOLERANCE + 2) top = start.y + dy;
+      left = clamp(left, minX, Math.max(minX, maxX - width));
+      top = clamp(top, minY, Math.max(minY, maxY - height));
+      right = left + width;
+      bottom = top + height;
+    } else {
+      if (zone.includes('w')) left = clamp(snap(start.x + dx, 'x', { start: top, end: bottom }), minX, right - minWidth);
+      if (zone.includes('e')) right = clamp(snap(start.x + start.width + dx, 'x', { start: top, end: bottom }), left + minWidth, maxX);
+      if (zone.includes('n')) top = clamp(snap(start.y + dy, 'y', { start: left, end: right }), minY, bottom - minHeight);
+      if (zone.includes('s')) bottom = clamp(snap(start.y + start.height + dy, 'y', { start: left, end: right }), top + minHeight, maxY);
+    }
+    sel = { x: left, y: top, width: right - left, height: bottom - top };
+    rebuildEditorCanvas();
+    positionRefineFrame();
+    showSizeBadge(sel);
+  }
+
+  function onRefinePointerEnd(event) {
+    if (!refineDrag || event.pointerId !== refineDrag.pointerId) return;
+    refineDrag = null;
+    positionToolbar();
+  }
+
   function handleRefineKey(event) {
+    const refineKey = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+    if (refineKey === 'g' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      finishRefine();
+      return true;
+    }
     if (event.key === 'Enter') {
       event.preventDefault();
       finishRefine();
@@ -1294,6 +1580,7 @@
     }
     sel = next;
     rebuildEditorCanvas();
+    positionRefineFrame();
     showSizeBadge(sel);
     return true;
   }
@@ -1926,10 +2213,12 @@
   }
 
   async function commitAction(action) {
+    if (state === 'refining') finishRefine();
     if (state !== 'editing' || busy || done || !sel) return;
+    closeFormatMenu();
     finishText(true);
     if (drawing) finishStroke(null);
-    const format = normalizeFormat(formatSelectEl.value);
+    const format = normalizeFormat(saveFormat);
     busy = true;
     setControlsDisabled(true);
     try {
@@ -1998,6 +2287,12 @@
       savePresetFromCurrent();
       return;
     }
+    if (formatMenuOpen && event.key === 'Escape') {
+      event.preventDefault();
+      closeFormatMenu();
+      formatBtn.focus();
+      return;
+    }
     if (stylePanelOpen && event.key === 'Escape') {
       event.preventDefault();
       if (isFormControl) event.target.blur();
@@ -2010,15 +2305,29 @@
     }
 
     if (event.key === 'Escape') {
-      if (state === 'cancelled' || state === 'done' || state === 'error') return;
+      if (state === 'cancelled' || state === 'done') return;
       if ((state === 'editing' || state === 'refining') && busy) return;
       event.preventDefault();
+      if (state === 'refining') { finishRefine(); return; }
+      if (drawing) {
+        if (eraserSession) { annotations = eraserSession.before; eraserSession = null; }
+        drawing = false; draft = null; strokePointerId = null;
+        updateUndoState(); render();
+        return;
+      }
       state = 'cancelled';
       try { api.cancel(); } catch (error) { console.error(error); }
       return;
     }
 
     if (state === 'refining') {
+      const modifier = event.ctrlKey || event.metaKey;
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+      if (modifier && !event.altKey && !event.shiftKey && (key === 'c' || key === 's' || key === 'p')) {
+        event.preventDefault();
+        commitAction(key === 'c' ? 'copy' : key === 's' ? 'save' : 'pin');
+        return;
+      }
       handleRefineKey(event);
       return;
     }
@@ -2045,6 +2354,11 @@
       if (selectKey === 's') {
         event.preventDefault();
         toggleSnap();
+        return;
+      }
+      if (selectKey === 'm') {
+        event.preventDefault();
+        toggleLoupe();
       }
       return;
     }
@@ -2074,6 +2388,9 @@
     if (modifier || event.altKey) return;
 
     if (event.key === 'Enter') {
+      // Let focused buttons/options activate normally; Enter only means
+      // Copy when focus is on the canvas/body.
+      if (event.target && event.target.closest && event.target.closest('button, input, select, textarea, [contenteditable]')) return;
       event.preventDefault();
       commitAction('copy');
       return;
@@ -2082,6 +2399,11 @@
     if (key === 'g') {
       event.preventDefault();
       beginRefine();
+      return;
+    }
+    if (key === 's') {
+      event.preventDefault();
+      toggleSnap();
       return;
     }
     const nextTool = TOOL_SHORTCUTS[key];
@@ -2093,6 +2415,8 @@
 
   function onWindowBlur() {
     hideEraserRing();
+    refineDrag = null;
+    overlayEl.style.cursor = '';
     if (drawing) {
       if (eraserSession) {
         annotations = eraserSession.before;
@@ -2118,7 +2442,7 @@
       hideHoverAssist();
       return;
     }
-    if (event.target.closest('.frame-nav, .pick-hud, .refine-hud, .toolbar, .style-panel, .toast, .text-input, button, select, label')) {
+    if (event.target.closest('.frame-nav, .pick-hud, .refine-hud, .toolbar, .style-panel, .toast, .text-input, button, label')) {
       lastHover = null;
       hideHoverAssist();
       return;
@@ -2174,7 +2498,35 @@
     colorCopyBtn.addEventListener('click', copyPickedColor);
     colorFormatBtn.addEventListener('click', cycleColorFormat);
     snapToggleBtn.addEventListener('click', toggleSnap);
+    loupeToggleBtn.addEventListener('click', toggleLoupe);
     refineDoneBtn.addEventListener('click', finishRefine);
+    formatBtn.addEventListener('click', () => {
+      if (formatMenuOpen) closeFormatMenu();
+      else openFormatMenu();
+    });
+    formatBtn.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        openFormatMenu();
+      }
+    });
+    formatMenuEl.addEventListener('click', (event) => {
+      const option = event.target.closest('[data-format]');
+      if (option) setSaveFormat(option.dataset.format);
+    });
+    formatMenuEl.addEventListener('keydown', onFormatMenuKeyDown);
+    window.addEventListener('pointerdown', (event) => {
+      if (!formatMenuOpen) return;
+      if (event.target.closest('.format-control')) return;
+      closeFormatMenu();
+    }, true);
+    overlayEl.addEventListener('pointerdown', onRefinePointerDown);
+    window.addEventListener('pointermove', onRefinePointerMove);
+    window.addEventListener('pointerup', onRefinePointerEnd);
+    window.addEventListener('pointercancel', onRefinePointerEnd);
+    syncSnapUi();
+    syncLoupeUi();
+    syncFormatUi();
 
     customColorEl.addEventListener('input', onCustomColorInput);
     customColorEl.addEventListener('change', onCustomColorInput);
