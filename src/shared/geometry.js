@@ -51,8 +51,9 @@
       width: Math.max(1, Math.round(workArea.width)),
       height: Math.max(1, Math.round(workArea.height))
     };
-    const minimum = minWidthForAspect(safeAspect, minWidth, minHeight);
-    const areaMax = maxWidthForAspect(safeAspect, maxWidth, area.width - 16);
+    const fitWidth = Math.max(1, Math.min(area.width - 16, Math.floor((area.height - 16) * safeAspect)));
+    const minimum = Math.min(minWidthForAspect(safeAspect, minWidth, minHeight), fitWidth);
+    const areaMax = Math.min(maxWidth, fitWidth);
     const upper = Math.max(minimum, areaMax);
 
     let width;
@@ -72,9 +73,8 @@
     let height = Math.max(1, Math.round(width / safeAspect));
     // If the minimum width makes the pin too tall for this work area, allow it
     // to be taller than the area only when no smaller valid size exists.
-    if (height > area.height - 16) {
-      const fitWidth = Math.max(minimum, Math.floor((area.height - 16) * safeAspect));
-      width = clamp(fitWidth, minimum, Math.max(minimum, areaMax));
+    if (height > area.height - 16 || width > area.width - 16) {
+      width = clamp(fitWidth, 1, Math.max(1, areaMax));
       height = Math.max(1, Math.round(width / safeAspect));
     }
 

@@ -98,8 +98,11 @@
       seen.add(name);
       out += ` ${name}="${escapeAttribute(value)}"`;
     };
+    const seenRaw = new Set();
     for (const attribute of parseAttributes(source)) {
       const key = attribute.name;
+      if (seenRaw.has(key)) continue;
+      seenRaw.add(key);
       const value = attribute.value;
       if (key === 'title') add('title', decodeEntities(value).replace(/\s+/g, ' ').trim().slice(0, 240));
       else if (tag === 'a' && key === 'href') {
@@ -146,7 +149,7 @@
       appendText(source.slice(lastIndex, match.index));
       lastIndex = tokenPattern.lastIndex;
       const raw = match[0];
-      if (out.length > MAX_HTML_OUTPUT) break;
+      if (out.length > MAX_HTML_OUTPUT) { lastIndex = source.length; break; }
       if (raw.startsWith('<!--') || raw.startsWith('<!')) continue;
       const name = String(match[1] || '').toLowerCase();
       if (!name) continue;
@@ -186,11 +189,11 @@
           continue;
         }
         out += `<${name}${built}>`;
-        if (/\/\s*$/.test(attributes) && name !== 'a') out += `</${name}>`;
+        if (/\/\s*$/.test(attributes)) out += `</${name}>`;
       }
     }
-    if (dropDepth === 0) appendText(source.slice(lastIndex));
-    return out.trim();
+    if (dropDepth === 0 && out.length <= MAX_HTML_OUTPUT) appendText(source.slice(lastIndex));
+    return out.slice(0, MAX_HTML_OUTPUT).trim();
   }
 
   function htmlToText(html) {
@@ -325,10 +328,15 @@
   function parseFilePathInput(text) {
     if (typeof text !== 'string') return null;
     let value = text.trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1).trim();
+    }
     if (!value || /[\r\n]/.test(value) || value.length > 4096) return null;
     if (/^file:\/\//i.test(value)) {
       try {
-        value = decodeURIComponent(value.replace(/^file:\/\/(localhost)?/i, ''));
+        const withoutScheme = value.replace(/^file:\/\//i, '');
+      if (/^[^/][^/]*\//.test(withoutScheme) && !/^localhost\//i.test(withoutScheme)) return null;
+      value = decodeURIComponent(withoutScheme.replace(/^localhost/i, ''));
       } catch {
         return null;
       }

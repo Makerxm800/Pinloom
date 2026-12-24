@@ -147,7 +147,9 @@
     const value = text.trim();
     if (!value) return null;
     const percent = value.endsWith('%');
-    const numeric = parseFloat(percent ? value.slice(0, -1) : value);
+    const numericText = percent ? value.slice(0, -1) : value;
+    if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(numericText)) return null;
+    const numeric = Number(numericText);
     if (!Number.isFinite(numeric)) return null;
     if (percent) return clamp((numeric / 100) * max, 0, max);
     if (numeric < 0) return 0;
@@ -159,7 +161,9 @@
     const value = text.trim();
     if (!value) return null;
     const percent = value.endsWith('%');
-    const numeric = parseFloat(percent ? value.slice(0, -1) : value);
+    const numericText = percent ? value.slice(0, -1) : value;
+    if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(numericText)) return null;
+    const numeric = Number(numericText);
     if (!Number.isFinite(numeric)) return null;
     if (percent) return clamp(numeric / 100, 0, 1);
     if (numeric < 0) return 0;
@@ -175,7 +179,8 @@
     else if (value.endsWith('turn')) { numberText = value.slice(0, -4); factor = 360; }
     else if (value.endsWith('rad')) { numberText = value.slice(0, -3); factor = 180 / Math.PI; }
     else if (value.endsWith('grad')) { numberText = value.slice(0, -4); factor = 0.9; }
-    const numeric = parseFloat(numberText);
+    if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(numberText)) return null;
+    const numeric = Number(numberText);
     if (!Number.isFinite(numeric)) return null;
     return ((numeric * factor) % 360 + 360) % 360;
   }
@@ -190,7 +195,9 @@
   function parseAlpha(text) {
     if (text === undefined) return 1;
     const percent = text.endsWith('%');
-    const numeric = parseFloat(percent ? text.slice(0, -1) : text);
+    const numericText = percent ? text.slice(0, -1) : text;
+    if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(numericText)) return null;
+    const numeric = Number(numericText);
     if (!Number.isFinite(numeric)) return null;
     return percent ? clamp(numeric / 100, 0, 1) : clamp(numeric, 0, 1);
   }
@@ -252,7 +259,10 @@
       return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
     };
     const luminance = 0.2126 * linear(rgb.r) + 0.7152 * linear(rgb.g) + 0.0722 * linear(rgb.b);
-    return luminance > 0.42 ? '#0b0d12' : '#ffffff';
+    const darkLuminance = 0.2126 * linear(11) + 0.7152 * linear(13) + 0.0722 * linear(18);
+    const contrastWithDark = (Math.max(luminance, darkLuminance) + 0.05) / (Math.min(luminance, darkLuminance) + 0.05);
+    const contrastWithWhite = 1.05 / (luminance + 0.05);
+    return contrastWithDark >= contrastWithWhite ? '#0b0d12' : '#ffffff';
   }
 
   return {
