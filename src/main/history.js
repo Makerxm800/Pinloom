@@ -25,7 +25,8 @@ function normalizeEntry(raw) {
     createdAt: Math.round(createdAt),
     width: toPositiveInt(raw.width),
     height: toPositiveInt(raw.height),
-    bytes: toPositiveInt(raw.bytes)
+    bytes: toPositiveInt(raw.bytes),
+    favorite: raw.favorite === true
   };
 }
 
@@ -139,6 +140,8 @@ class HistoryStore {
       this._writeIndex();
     } catch (error) {
       this.entries = this.entries.filter((item) => item.id !== id);
+      this.entries.push(...removed);
+      this.entries.sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
       for (const file of [imageFile, thumbFile]) {
         try { this.fs.unlinkSync(file); } catch { /* ignore */ }
       }
@@ -151,8 +154,13 @@ class HistoryStore {
   remove(id) {
     const index = this.entries.findIndex((entry) => entry.id === id);
     if (index === -1) return false;
-    this.entries.splice(index, 1);
-    this._writeIndex();
+    const [removed] = this.entries.splice(index, 1);
+    try {
+      this._writeIndex();
+    } catch (error) {
+      this.entries.splice(index, 0, removed);
+      throw error;
+    }
     this._removeFiles(id);
     return true;
   }
@@ -160,9 +168,28 @@ class HistoryStore {
   clear() {
     const old = this.entries.slice();
     this.entries = [];
-    this._writeIndex();
+    try {
+      this._writeIndex();
+    } catch (error) {
+      this.entries = old;
+      throw error;
+    }
     for (const entry of old) this._removeFiles(entry.id);
     return old.length;
+  }
+
+  setFavorite(id, favorite) {
+    const entry = this.entries.find((item) => item.id === id);
+    if (!entry) return false;
+    const previous = entry.favorite;
+    entry.favorite = Boolean(favorite);
+    try {
+      this._writeIndex();
+    } catch (error) {
+      entry.favorite = previous;
+      throw error;
+    }
+    return true;
   }
 }
 
