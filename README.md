@@ -55,7 +55,9 @@ That is the whole flow. Everything below is extra power when you want it.
 - **Pixel-perfect adjust** — nudge a selection one source pixel at a time with the arrow keys and `W A S D`, so HiDPI captures stay exact.
 - **Replay earlier snips** — step back through your last captures with `[` / `]` and select from them again.
 - **Repeat last region** — press `F4` to capture the same area again and copy it.
-- **Save as PNG, JPG, WebP or GIF**, or copy straight to the clipboard.
+- **Save as PNG, JPG, WebP or GIF** with a clear format picker, or copy straight to the clipboard.
+- **Move / resize toggle** — drag the selected area or its handles after selecting, with a visible Snap toggle beside it.
+- **Capture delay** — optional 3s or 5s countdown (cancellable) so you can open a menu before the shot.
 
 ### Annotate
 
@@ -79,7 +81,8 @@ That is the whole flow. Everything below is extra power when you want it.
 - No account, no telemetry, no tracking. Captures, history and pins never leave your computer.
 - The only network feature is the update check in Settings, and it only runs when you press the button.
 - **Portable mode** keeps all data in a `Pinloom-data` folder beside the app.
-- Capture history (last 100) lives locally, with a gallery to re-copy, re-pin, save or delete entries.
+- Capture history (last 100) lives locally, with search, sort, favorites, and quick re-copy, re-pin, save, reveal-in-folder or delete.
+- **Light, Dark or Device theme** — Device follows your system theme live; History is the main window; Settings opens as a popup from the gear button in the top corner.
 
 ## Hotkeys
 
@@ -95,7 +98,8 @@ That is the whole flow. Everything below is extra power when you want it.
 | `[` / `]` | Replay earlier / newer snips |
 | `C` / `Shift+C` | Copy colour under cursor / cycle HEX → RGB → HSL |
 | `R` `O` `L` `A` `P` `T` `N` `H` `M` `B` `E` | Rectangle, ellipse, line, arrow, pen, text, callout, highlighter, mosaic, blur, eraser |
-| `G` | Adjust the selected area pixel by pixel |
+| `G` | Move / resize the selected area (drag, handles, or pixel keys) |
+| `M` | Turn the magnifier on or off while selecting |
 | `Ctrl/Cmd+Z` / `Ctrl/Cmd+Shift+Z` | Undo / redo |
 | `Enter` | Copy the image |
 | `Ctrl/Cmd+S` / `Ctrl/Cmd+P` | Save / pin to screen |
@@ -112,8 +116,8 @@ Every global hotkey can be changed in **Settings → Global hotkeys**. The scree
 --paste             Pin the current clipboard content
 --region x,y,w,h    Capture a region, save it as PNG, copy it and quit
                     (add --out <file> and/or --no-copy)
---history           Open the history gallery
---settings          Open Settings
+--history           Open Pinloom (History is the main window)
+--settings          Open Pinloom with the Settings popup open
 --portable          Force portable mode for this launch
 --help              Show help and exit
 ```

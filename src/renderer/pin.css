@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --accent: #5b8cff;
   --accent-strong: #86abff;
   --ink: #f2f5fb;
@@ -846,4 +847,77 @@ input {
   .pin-tip {
     display: none;
   }
+}
+
+
+/* Dark opacity slider — no native light track/thumb */
+.pin-toolbar input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+.pin-toolbar input[type="range"]::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5b8cff, #8b5cf6);
+}
+.pin-toolbar input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin-top: -5px;
+  border: 2px solid #8fb0ff;
+  border-radius: 50%;
+  background: #141a2c;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+.pin-toolbar input[type="range"]::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5b8cff, #8b5cf6);
+}
+.pin-toolbar input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 2px solid #8fb0ff;
+  border-radius: 50%;
+  background: #141a2c;
+  cursor: pointer;
+}
+
+/* ---------- Light theme (explicit resolved theme from main; Device follows OS there) ---------- */
+html[data-theme="light"] {
+  & { color-scheme: light; --ink: #17203a; --muted: #526183; --panel: rgba(255,255,255,.96); --line: rgba(23,32,58,.14); }
+  .pin-toolbar, .pin-menu, .pin-panel {
+    background: rgba(255, 255, 255, 0.97);
+    border-color: rgba(23, 32, 58, 0.14);
+    color: #17203a;
+    box-shadow: 0 20px 52px rgba(35, 50, 90, 0.28);
+  }
+  .pin-btn { background: rgba(23, 32, 58, 0.04); border-color: rgba(23, 32, 58, 0.1); color: #2b3a5e; }
+  .pin-btn:hover:not(:disabled) { background: rgba(23, 32, 58, 0.09); color: #17203a; }
+  .pin-menu-item { color: #17203a; }
+  .pin-menu-item:hover { background: rgba(91, 140, 255, 0.1); }
+  .pin-hint, .pin-meta { color: #526183; }
+  .toast { background: rgba(255, 255, 255, 0.97); color: #17203a; border-color: rgba(23, 32, 58, 0.15); }
+  ::-webkit-scrollbar-thumb { background: #b9c7e2; background-clip: padding-box; }
+}
+
+html[data-theme="light"] {
+  .pin-result, .pin-group-panel, .pin-tip, .pin-error {
+    background: rgba(255,255,255,.97); border-color: rgba(23,32,58,.14); color: #17203a;
+  }
+}
+
+
+.pin.kind-color, .pin.kind-text, .pin.kind-html { background: transparent; }
+.pin-text, .pin-rich { user-select: text; -webkit-user-select: text; }
+@media (max-width: 230px) {
+  .pin-toolbar { gap: 2px; padding: 3px 4px; }
+  .pin-toolbar .opacity-icon, .pin-toolbar .opacity-value, .pin-toolbar .toolbar-sep,
+  #rotateBtn, #flipHBtn, #flipVBtn, #ocrBtn, #qrBtn { display: none !important; }
+  .pin-toolbar input[type="range"] { width: 34px; }
+  .pin-group-panel, .pin-result-panel { top: 38px; max-height: calc(100% - 44px); }
 }

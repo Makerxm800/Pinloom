@@ -204,7 +204,9 @@ class UpdateService {
   async check() {
     if (this.activeDownload) return { ok: false, error: 'An update is already downloading. Wait for it to finish or cancel it.' };
     if (typeof this.fetchImpl !== 'function') return { ok: false, error: 'This build cannot check for updates.' };
-    this.downloaded = null;
+    // Keep an already-downloaded update if this re-check fails (offline,
+    // rate limit, bad reply). It is only cleared below after a successful
+    // check proves it is no longer the latest available update.
 
     let response;
     try {
@@ -228,6 +230,7 @@ class UpdateService {
 
     if (response.status === 404) {
       this.lastCheck = null;
+      this.downloaded = null;
       return { ok: true, noRelease: true, currentVersion: this.currentVersion, latestVersion: null, updateAvailable: false };
     }
     if (response.status === 403 || response.status === 429) {
@@ -252,6 +255,9 @@ class UpdateService {
     const selection = updateAvailable
       ? pickAsset(release.assets, { platform: this.platform, arch: this.arch, portable: this.portable, appImage: this.appImage })
       : { asset: null, installKind: 'none', reason: null };
+    if (!updateAvailable || !this.downloaded || this.downloaded.version !== release.version) {
+      this.downloaded = null;
+    }
     this.lastCheck = {
       latestVersion: release.version,
       release,

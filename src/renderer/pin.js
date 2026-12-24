@@ -1,6 +1,7 @@
 (() => {
   'use strict';
 
+  document.documentElement.dataset.theme = new URLSearchParams(window.location.search).get('theme') === 'light' ? 'light' : 'dark';
   const api = window.pinloomPin;
   const PinContent = window.PinloomPinContent;
   const $ = (id) => document.getElementById(id);
@@ -38,6 +39,7 @@
   const groupList = $('groupList');
   const groupHint = $('groupHint');
   const closeBtn = $('closeBtn');
+  const copyContentBtn = $('copyContentBtn');
   const tipEl = document.querySelector('.pin-tip');
   const errorEl = $('pinError');
   const errorTextEl = $('pinErrorText');
@@ -97,6 +99,7 @@
       document.title = `Pinloom — ${nextState.color}`;
       setTransformControlsVisible(false);
       setRecogniseVisible(false);
+      copyContentBtn.hidden = false;
       return;
     }
     if (kind === 'text') {
@@ -109,6 +112,7 @@
       document.title = PinContent.makePinTitle('text', nextState.text || '');
       setTransformControlsVisible(false);
       setRecogniseVisible(false);
+      copyContentBtn.hidden = false;
       return;
     }
     if (kind === 'html') {
@@ -121,6 +125,7 @@
       document.title = PinContent.makePinTitle('html', PinContent.htmlToText(nextState.html || ''));
       setTransformControlsVisible(false);
       setRecogniseVisible(false);
+      copyContentBtn.hidden = false;
       return;
     }
     if (!nextState.imageDataUrl) throw new Error('This pin is no longer available.');
@@ -136,6 +141,7 @@
       : 'Pinloom — Image pin';
     setTransformControlsVisible(true);
     setRecogniseVisible(true);
+    copyContentBtn.hidden = true;
   }
 
   function setTransformControlsVisible(visible) {
@@ -249,7 +255,7 @@
     resultBusy = true;
     openResultPanel('Text from this pin');
     setResultStatus('Reading text…');
-    ocrBtn.disabled = true;
+    ocrBtn.disabled = true; qrBtn.disabled = true;
     try {
       const response = await api.recognizeText();
       if (!resultPanelOpen) return;
@@ -271,7 +277,7 @@
       if (resultPanelOpen) setResultStatus(`Text recognition failed: ${error.message}`, 'error');
     } finally {
       resultBusy = false;
-      ocrBtn.disabled = false;
+      ocrBtn.disabled = false; qrBtn.disabled = false;
     }
   }
 
@@ -280,7 +286,7 @@
     resultBusy = true;
     openResultPanel('Codes in this pin');
     setResultStatus('Scanning…');
-    qrBtn.disabled = true;
+    qrBtn.disabled = true; ocrBtn.disabled = true;
     try {
       const response = await api.scanCodes();
       if (!resultPanelOpen) return;
@@ -302,7 +308,7 @@
       if (resultPanelOpen) setResultStatus(`Code scanning failed: ${error.message}`, 'error');
     } finally {
       resultBusy = false;
-      qrBtn.disabled = false;
+      qrBtn.disabled = false; ocrBtn.disabled = false;
     }
   }
 
@@ -543,7 +549,7 @@
 
   function onPinPointerDown(event) {
     if (!ready || !state || event.button !== 0) return;
-    if (event.target.closest('.pin-toolbar, .pin-group-panel, .pin-result-panel, .pin-handle, .pin-error')) return;
+    if (event.target.closest('.pin-toolbar, .pin-group-panel, .pin-result-panel, .pin-handle, .pin-error, a')) return;
     event.preventDefault();
     if (drag || resize) return;
     drag = { pointerId: event.pointerId };
@@ -691,6 +697,19 @@
     resultCopyBtn.addEventListener('click', () => copyResult());
     resultPinBtn.addEventListener('click', () => pinResult());
     closeBtn.addEventListener('click', () => api.close());
+    copyContentBtn.addEventListener('click', async () => {
+      if (!state) return;
+      const text = state.kind === 'color' ? (state.label || state.color)
+        : state.kind === 'text' ? (state.text || '')
+          : state.kind === 'html' ? PinContent.htmlToText(state.html || '') : '';
+      if (text) await api.copyText(text).catch(() => {});
+    });
+    richEl.addEventListener('click', (event) => {
+      const link = event.target.closest('a[href]');
+      if (!link) return;
+      event.preventDefault();
+      api.openExternal(link.href).catch(() => {});
+    });
     errorCloseBtn.addEventListener('click', () => api.close());
 
     window.addEventListener('pointerdown', (event) => {
@@ -702,6 +721,7 @@
 
     window.addEventListener('wheel', (event) => {
       if (!ready) return;
+      if (event.target.closest('.pin-result-panel, .pin-group-panel, .pin-toolbar')) return;
       if (state && (state.kind === 'text' || state.kind === 'html')) {
         const scroller = state.kind === 'text' ? textEl : richEl;
         if (scroller && scroller.scrollHeight > scroller.clientHeight + 1) return;

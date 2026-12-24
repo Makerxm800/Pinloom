@@ -15,7 +15,8 @@ const {
   desktopCapturer,
   session,
   shell,
-  systemPreferences
+  systemPreferences,
+  nativeTheme
 } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -38,10 +39,13 @@ const {
   DEFAULT_HOTKEY,
   DEFAULT_EXTRA_HOTKEYS,
   EXTRA_HOTKEY_FIELDS,
-  normalizeRegion
+  normalizeRegion,
+  normalizeTheme,
+  normalizeCaptureDelay
 } = require('./settings');
 const { HistoryStore, mergeHistoryStores, makeHistoryId } = require('./history');
 const { describeCaptureError, describeHotkeyError } = require('./capture-errors');
+const { pickHotkeySuggestion } = require('./hotkey-suggestions');
 const { UpdateService, RELEASES_PAGE_URL } = require('./updater');
 const Color = require('../shared/color');
 const Geo = require('../shared/geometry');
@@ -93,8 +97,8 @@ Options:
                              file, --no-copy skips the clipboard copy
   --out <file>               Output file for --region capture
   --no-copy                  Do not copy a --region capture to the clipboard
-  --history                  Open the history window
-  --settings                 Open Settings
+  --history                  Open Pinloom (History is the main window)
+  --settings                 Open Pinloom with the Settings popup open
   --portable                 Force portable mode for this launch
   --help                     Show this help and exit
 
@@ -362,8 +366,12 @@ function main() {
   const storage = buildStorageContext();
 
   let tray = null;
-  let galleryWindow = null;
-  let settingsWindow = null;
+  // ONE main window: History is the main UI and Settings is a popup
+  // over it (gear button) — never a tab or a separate app window.
+  // Capture overlays and pins stay separate.
+  let mainWindow = null;
+  let settingsPopupOpen = false;
+  let mainWindowReady = false;
   let settingsStore = null;
   let historyStore = null;
   let historyReady = false;
@@ -399,6 +407,50 @@ function main() {
   // Settings and UI info
   // ---------------------------------------------------------------------------
 
+  const hotkeySuggestionCache = new Map();
+
+  function probeAcceleratorFree(accelerator) {
+    if (anyAcceleratorOwner(accelerator)) return false;
+    if (globalShortcut.isRegistered(accelerator)) return false;
+    try {
+      // Register-then-release is the only reliable way to know another
+      // app does not already own the shortcut.
+      const ok = globalShortcut.register(accelerator, () => {});
+      if (ok) globalShortcut.unregister(accelerator);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  function hotkeySuggestion(action, wanted) {
+    const cacheKey = `${action}:${wanted || ''}`;
+    if (hotkeySuggestionCache.has(cacheKey)) return hotkeySuggestionCache.get(cacheKey);
+    const owned = [hotkeyAccel, ...Object.values(extraHotkeys).map((state) => state.accelerator)];
+    const suggestion = pickHotkeySuggestion(action, {
+      exclude: [wanted, ...owned],
+      isFree: probeAcceleratorFree
+    });
+    hotkeySuggestionCache.set(cacheKey, suggestion);
+    return suggestion;
+  }
+
+  function resolvedTheme() {
+    const preference = settingsStore ? normalizeTheme(settingsStore.get().theme) : 'device';
+    if (preference === 'light' || preference === 'dark') return preference;
+    return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+  }
+
+  function applyThemePreference() {
+    const preference = settingsStore ? normalizeTheme(settingsStore.get().theme) : 'device';
+    nativeTheme.themeSource = preference === 'device' ? 'system' : preference;
+    const resolved = resolvedTheme();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setBackgroundColor(resolved === 'light' ? '#eef1f8' : '#0a0d16');
+    }
+    return resolved;
+  }
+
   function getUiInfo() {
     const settings = settingsStore ? settingsStore.get() : { hotkey: DEFAULT_HOTKEY, saveFolder: '', startOnLogin: false };
     const portableEnabled = storage.layout.mode === 'portable';
@@ -410,7 +462,8 @@ function main() {
         wanted: settings.hotkey,
         registered: Boolean(hotkeyAccel),
         removable: false,
-        error: hotkeyError
+        error: hotkeyError,
+        suggestion: hotkeyError ? hotkeySuggestion('capture', settings.hotkey) : null
       }
     };
     for (const action of Object.keys(EXTRA_HOTKEY_SPECS)) {
@@ -422,11 +475,16 @@ function main() {
         wanted: wanted || '',
         registered: Boolean(state.accelerator),
         removable: true,
-        error: state.error
+        error: state.error,
+        suggestion: state.error ? hotkeySuggestion(action, wanted || '') : null
       };
     }
     return {
       version: app.getVersion(),
+      theme: {
+        preference: normalizeTheme(settings.theme),
+        resolved: resolvedTheme()
+      },
       platform: process.platform,
       settings,
       effectiveSaveFolder,
@@ -466,19 +524,19 @@ function main() {
   }
 
   function broadcastInfo() {
-    const info = getUiInfo();
-    for (const win of [galleryWindow, settingsWindow]) {
-      if (win && !win.isDestroyed()) win.webContents.send('ui:info', info);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('ui:info', getUiInfo());
     }
   }
 
   function broadcastHistoryChanged() {
-    if (galleryWindow && !galleryWindow.isDestroyed()) {
-      galleryWindow.webContents.send('history:changed');
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('history:changed');
     }
   }
 
   function afterSettingsChanged({ historyChanged = false } = {}) {
+    hotkeySuggestionCache.clear();
     updateTrayMenu();
     broadcastInfo();
     if (historyChanged) broadcastHistoryChanged();
@@ -901,14 +959,21 @@ function main() {
     }
   }
 
-  function createFramedWindow({ width, height, minWidth, minHeight, title, htmlFile }) {
+  function mainWindowTitle() {
+    return 'Pinloom — History';
+  }
+
+  function createMainWindow(view) {
+    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    const width = Math.min(1040, Math.max(680, area.width - 24));
+    const height = Math.min(720, Math.max(520, area.height - 24));
     const win = new BrowserWindow({
       ...centeredOnCursor(width, height),
-      minWidth,
-      minHeight,
-      title,
+      minWidth: Math.min(760, width),
+      minHeight: Math.min(560, height),
+      title: mainWindowTitle(),
       show: false,
-      backgroundColor: '#090b11',
+      backgroundColor: resolvedTheme() === 'light' ? '#eef1f8' : '#0a0d16',
       autoHideMenuBar: true,
       icon: path.join(ASSETS_DIR, 'icon.png'),
       webPreferences: {
@@ -920,73 +985,83 @@ function main() {
         spellcheck: false
       }
     });
+    // Closing the main window hides it to the tray; the app keeps running.
     win.on('close', (event) => {
       if (!isQuitting) {
         event.preventDefault();
         win.hide();
       }
     });
-    win.loadFile(path.join(RENDERER_DIR, htmlFile)).catch((error) => {
-      console.error(`[Pinloom] Could not load ${htmlFile}:`, error);
+    win.on('closed', () => {
+      if (mainWindow === win) {
+        mainWindow = null;
+        mainWindowReady = false;
+      }
+    });
+    win.webContents.once('did-finish-load', () => {
+      mainWindowReady = true;
+      if (mainWindow === win && !win.isDestroyed()) {
+        win.webContents.send('ui:show-view', settingsPopupOpen ? 'settings' : 'history');
+        win.webContents.send('ui:info', getUiInfo());
+        win.webContents.send('history:changed');
+      }
+    });
+    win.loadFile(path.join(RENDERER_DIR, 'app.html'), { query: { view } }).catch((error) => {
+      console.error('[Pinloom] Could not load app.html:', error);
     });
     return win;
   }
 
-  function showGalleryWindow() {
+  /**
+   * The single entry point for History and Settings. Opens or focuses
+   * the one main window; 'settings' also opens the settings popup over
+   * History. Never spawns a second window.
+   */
+  function showMainWindow(view = 'history') {
     if (captureSession || captureStarting) return;
-    if (!galleryWindow || galleryWindow.isDestroyed()) {
-      galleryWindow = createFramedWindow({
-        width: 920,
-        height: 640,
-        minWidth: 680,
-        minHeight: 500,
-        title: 'Pinloom — History',
-        htmlFile: 'gallery.html'
+    settingsPopupOpen = view === 'settings';
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      mainWindow = createMainWindow(settingsPopupOpen ? 'settings' : 'history');
+      mainWindow.once('ready-to-show', () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        mainWindow.show();
+        mainWindow.focus();
       });
-      galleryWindow.once('ready-to-show', () => {
-        if (!galleryWindow || galleryWindow.isDestroyed()) return;
-        galleryWindow.show();
-        galleryWindow.focus();
-      });
-      galleryWindow.on('closed', () => { galleryWindow = null; });
       return;
     }
-    if (galleryWindow.isMinimized()) galleryWindow.restore();
-    galleryWindow.show();
-    galleryWindow.focus();
-    galleryWindow.webContents.send('history:changed');
-    galleryWindow.webContents.send('ui:info', getUiInfo());
+    mainWindow.setTitle(mainWindowTitle());
+    try {
+      const bounds = mainWindow.getBounds();
+      const display = screen.getDisplayMatching(bounds);
+      const area = display.workArea;
+      const width = Math.min(bounds.width, area.width);
+      const height = Math.min(bounds.height, area.height);
+      const x = Math.min(Math.max(bounds.x, area.x), area.x + area.width - width);
+      const y = Math.min(Math.max(bounds.y, area.y), area.y + area.height - height);
+      if (x !== bounds.x || y !== bounds.y || width !== bounds.width || height !== bounds.height) {
+        mainWindow.setBounds({ x, y, width, height });
+      }
+    } catch { /* keep current bounds */ }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    if (mainWindowReady) {
+      mainWindow.webContents.send('ui:show-view', settingsPopupOpen ? 'settings' : 'history');
+      mainWindow.webContents.send('ui:info', getUiInfo());
+      if (!settingsPopupOpen) mainWindow.webContents.send('history:changed');
+    }
+  }
+
+  function showGalleryWindow() {
+    showMainWindow('history');
   }
 
   function showSettingsWindow() {
-    if (captureSession || captureStarting) return;
-    if (!settingsWindow || settingsWindow.isDestroyed()) {
-      settingsWindow = createFramedWindow({
-        width: 680,
-        height: 720,
-        minWidth: 600,
-        minHeight: 600,
-        title: 'Pinloom — Settings',
-        htmlFile: 'settings.html'
-      });
-      settingsWindow.once('ready-to-show', () => {
-        if (!settingsWindow || settingsWindow.isDestroyed()) return;
-        settingsWindow.show();
-        settingsWindow.focus();
-      });
-      settingsWindow.on('closed', () => { settingsWindow = null; });
-      return;
-    }
-    if (settingsWindow.isMinimized()) settingsWindow.restore();
-    settingsWindow.show();
-    settingsWindow.focus();
-    settingsWindow.webContents.send('ui:info', getUiInfo());
+    showMainWindow('settings');
   }
 
   function hideUtilityWindows() {
-    for (const win of [galleryWindow, settingsWindow]) {
-      if (win && !win.isDestroyed() && win.isVisible()) win.hide();
-    }
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.hide();
   }
 
   // ---------------------------------------------------------------------------
@@ -1074,9 +1149,76 @@ function main() {
     return pairs;
   }
 
-  async function startCapture() {
+  let captureCountdown = null;
+  let mainWindowWasVisible = false;
+
+  function cancelCaptureCountdown() {
+    if (!captureCountdown) return false;
+    clearInterval(captureCountdown.timer);
+    if (captureCountdown.win && !captureCountdown.win.isDestroyed()) captureCountdown.win.destroy();
+    captureCountdown = null;
+    return true;
+  }
+
+  function showCountdownWindow(seconds) {
+    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    const win = new BrowserWindow({
+      width: 300,
+      height: 76,
+      x: Math.round(area.x + (area.width - 300) / 2),
+      y: Math.round(area.y + area.height - 110),
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      hasShadow: false,
+      title: 'Pinloom capture countdown',
+      webPreferences: {
+        preload: path.join(PRELOAD_DIR, 'ui.js'),
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        devTools: IS_DEV_TOOLS,
+        spellcheck: false
+      }
+    });
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.loadFile(path.join(RENDERER_DIR, 'countdown.html'), {
+      query: { seconds: String(seconds), theme: resolvedTheme() }
+    }).catch(() => {});
+    return win;
+  }
+
+  async function startCapture(options = {}) {
+    if (captureCountdown) {
+      // Pressing the hotkey again during the countdown cancels it.
+      cancelCaptureCountdown();
+      return;
+    }
     if (captureSession || captureStarting) return;
+    const delaySeconds = options.immediate
+      ? 0
+      : normalizeCaptureDelay(settingsStore ? settingsStore.get().captureDelay : 0);
+    if (delaySeconds > 0) {
+      const win = showCountdownWindow(delaySeconds);
+      let remaining = delaySeconds;
+      const timer = setInterval(() => {
+        remaining -= 1;
+        if (win && !win.isDestroyed()) win.webContents.send('capture:countdown', remaining);
+        if (remaining <= 0) {
+          cancelCaptureCountdown();
+          runSafely(() => startCapture({ immediate: true }));
+        }
+      }, 1000);
+      captureCountdown = { win, timer };
+      return;
+    }
     captureStarting = true;
+    mainWindowWasVisible = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());
     try {
       hideUtilityWindows();
       // Let the desktop finish hiding Pinloom's own utility windows.
@@ -1145,6 +1287,18 @@ function main() {
     };
     captureSession = session;
 
+    // Arm the watchdog before loading any overlay. If a renderer load hangs,
+    // capture must fail cleanly instead of leaving captureStarting stuck and
+    // every capture entry point dead until restart.
+    session.watchdog = setTimeout(() => {
+      if (captureSession !== session) return;
+      const anyPresented = Array.from(session.overlays.values()).some((overlay) => overlay.presented);
+      if (!anyPresented) {
+        finishCapture(session);
+        runSafely(() => showCaptureError('CAPTURE_FAILED'));
+      }
+    }, 9000);
+
     for (const pair of pairs) {
       const bounds = pair.display.bounds;
       const win = new BrowserWindow({
@@ -1206,17 +1360,13 @@ function main() {
           runSafely(() => showCaptureError('CAPTURE_FAILED'));
         }
       });
-      await win.loadFile(path.join(RENDERER_DIR, 'overlay.html'));
+      await Promise.race([
+        win.loadFile(path.join(RENDERER_DIR, 'overlay.html'), { query: { theme: resolvedTheme() } }),
+        delay(9000).then(() => {
+          throw new Error('Capture overlay took too long to load.');
+        })
+      ]);
     }
-
-    session.watchdog = setTimeout(() => {
-      if (captureSession !== session) return;
-      const anyPresented = Array.from(session.overlays.values()).some((overlay) => overlay.presented);
-      if (!anyPresented) {
-        finishCapture(session);
-        runSafely(() => showCaptureError('CAPTURE_FAILED'));
-      }
-    }, 9000);
   }
 
   function presentOverlay(session, wcId) {
@@ -1249,6 +1399,8 @@ function main() {
 
   function finishCapture(session) {
     if (captureSession !== session) return;
+    const restoreMain = mainWindowWasVisible;
+    mainWindowWasVisible = false;
     const focusPinId = session.focusPinId;
     const overlays = Array.from(session.overlays.values());
     cleanupCaptureSession(session);
@@ -1260,6 +1412,10 @@ function main() {
       setTimeout(() => {
         if (!pin.win.isDestroyed()) pin.win.focus();
       }, 0);
+    } else if (restoreMain) {
+      // Capture was started from the main window: bring it back instead of
+      // leaving the app looking like it vanished into the tray.
+      setTimeout(() => showMainWindow(settingsPopupOpen ? 'settings' : 'history'), 60);
     }
   }
 
@@ -1442,16 +1598,13 @@ function main() {
       ? thumbnailBoundsFor(bounds, targetDisplay.workArea)
       : bounds;
 
-    const backgroundColor = content.kind === 'color'
-      ? content.color
-      : content.kind === 'text' || content.kind === 'html'
-        ? '#ffffff'
-        : '#10131c';
+    const transparentContent = content.kind === 'color' || content.kind === 'text' || content.kind === 'html';
+    const backgroundColor = transparentContent ? '#00000000' : '#10131c';
     const id = `pin-${++pinCounter}`;
     const win = new BrowserWindow({
       ...startBounds,
       frame: false,
-      transparent: false,
+      transparent: transparentContent,
       backgroundColor,
       resizable: true,
       movable: true,
@@ -1554,7 +1707,7 @@ function main() {
       updateTrayMenu();
       broadcastInfo();
     });
-    win.loadFile(path.join(RENDERER_DIR, 'pin.html')).catch((error) => {
+    win.loadFile(path.join(RENDERER_DIR, 'pin.html'), { query: { theme: resolvedTheme() } }).catch((error) => {
       console.error('[Pinloom] Could not load pin window:', error);
     });
     return pin;
@@ -1998,7 +2151,9 @@ function main() {
     if (!pinSession || !settingsStore) return;
     try {
       if (settingsStore.get().restorePins === false) {
-        pinSession.save({ pins: [], groupCounter: 0 });
+        // Clear the saved state but keep pin image files: the pins are
+        // still open, and re-enabling restore must not lose them.
+        pinSession.save({ pins: [], groupCounter: 0 }, { prune: false });
         return;
       }
       const records = [];
@@ -2186,12 +2341,29 @@ function main() {
     }
   }
 
+  let cliRegionRunning = false;
+
   async function runCliRegion(argv) {
+    if (cliRegionRunning) {
+      writeStderr('Pinloom: a region capture is already running.\n');
+      return;
+    }
+    cliRegionRunning = true;
+    try {
+      await runCliRegionInner(argv);
+    } finally {
+      cliRegionRunning = false;
+    }
+  }
+
+  async function runCliRegionInner(argv) {
     const region = parseRegionArg(flagValue(argv, '--region'));
     if (!region) {
       writeStderr('Pinloom: invalid --region value. Use x,y,width,height.\n');
       process.exitCode = 1;
-      quitApp();
+      // Only exit when this process was launched for the CLI; never kill a
+      // running tray instance because of a typo'd second invocation.
+      if (runningCli) quitApp();
       return;
     }
     const outValue = flagValue(argv, '--out');
@@ -2214,7 +2386,7 @@ function main() {
       writeStderr(`Pinloom: region capture failed: ${error.message}\n`);
       process.exitCode = 1;
     }
-    quitApp();
+    if (runningCli) quitApp();
   }
 
   function pinCanTransform(pin) {
@@ -2408,10 +2580,36 @@ function main() {
   // Portable mode switching
   // ---------------------------------------------------------------------------
 
+  function copyPinSessionDir(fromDataDir, toDataDir) {
+    try {
+      persistPinsNow();
+      const from = path.join(fromDataDir, 'pins');
+      const to = path.join(toDataDir, 'pins');
+      if (!fs.existsSync(from) || path.resolve(from) === path.resolve(to)) return;
+      fs.mkdirSync(to, { recursive: true });
+      for (const name of fs.readdirSync(from)) {
+        const source = path.join(from, name);
+        if (fs.statSync(source).isFile()) fs.copyFileSync(source, path.join(to, name));
+      }
+    } catch (error) {
+      console.warn('[Pinloom] Could not copy saved pins:', error.message);
+    }
+  }
+
   async function setPortableMode(enabled) {
     const want = Boolean(enabled);
     const currently = storage.layout.mode === 'portable';
-    if (want === currently) return { ok: true, restarting: false, info: getUiInfo() };
+    if (want === currently) {
+      // Fallback state: marker exists but folder unwritable, so we run in
+      // profile mode. Turning portable "off" must still remove the marker
+      // or the warning repeats on every launch with no way out.
+      if (!want && storage.fallback) {
+        try { fs.rmSync(path.join(storage.baseDir, MARKER_FILE), { force: true }); } catch { /* ignore */ }
+        storage.fallback = null;
+        afterSettingsChanged();
+      }
+      return { ok: true, restarting: false, info: getUiInfo() };
+    }
     if (storage.portableForced) {
       return { ok: false, error: 'Portable mode is set by this build or a command-line option. It cannot be changed here.' };
     }
@@ -2435,6 +2633,7 @@ function main() {
         const portableHistory = new HistoryStore(layoutForHistory(portableLayout));
         portableHistory.init();
         mergeHistoryStores(historyStore, portableHistory);
+        copyPinSessionDir(storage.layout.dataDir, portableLayout.dataDir);
 
         fs.writeFileSync(markerPath, 'Pinloom portable mode\n', 'utf8');
       } else {
@@ -2444,6 +2643,7 @@ function main() {
         const profileHistory = new HistoryStore(layoutForHistory(profileLayout));
         profileHistory.init();
         mergeHistoryStores(historyStore, profileHistory);
+        copyPinSessionDir(storage.layout.dataDir, profileLayout.dataDir);
 
         fs.rmSync(markerPath, { force: true });
       }
@@ -2452,6 +2652,7 @@ function main() {
       return { ok: false, error: `Could not switch portable mode: ${error.message}` };
     }
 
+    persistPinsNow();
     setTimeout(() => {
       app.relaunch();
       app.exit(0);
@@ -2506,6 +2707,7 @@ function main() {
         }
       }
       isQuitting = true;
+      persistPinsNow();
       app.relaunch({ execPath, args: [] });
       setTimeout(() => app.exit(0), 700);
       return Promise.resolve({
@@ -2617,6 +2819,12 @@ function main() {
     ipcMain.handle('ui:get-info', () => getUiInfo());
     ipcMain.on('ui:capture', () => runSafely(startCapture));
     ipcMain.on('ui:open-settings', () => showSettingsWindow());
+    ipcMain.on('ui:open-history', () => showGalleryWindow());
+    ipcMain.on('ui:view-changed', (_event, view) => {
+      // Renderer reports the settings popup opening/closing so a
+      // capture started from it restores the same state.
+      settingsPopupOpen = view === 'settings';
+    });
 
     ipcMain.handle('history:list', () => {
       if (!historyReady) return { entries: [], error: 'History is not available.' };
@@ -2648,7 +2856,7 @@ function main() {
       try {
         const png = readHistoryFile(id, 'image');
         const savedPath = await saveImageWithDialog(png, {
-          parent: galleryWindow,
+          parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
           suggestedName: `Pinloom-${String(id).slice(0, 15)}.png`
         });
         if (!savedPath) return { ok: false, canceled: true };
@@ -2665,6 +2873,28 @@ function main() {
         return { ok: true };
       } catch (error) {
         return { ok: false, error: `Could not delete this capture: ${error.message}` };
+      }
+    });
+    ipcMain.handle('history:toggle-favorite', (_event, id) => {
+      try {
+        if (!historyStore) throw new Error('History is not available.');
+        const entry = historyStore.list().find((item) => item.id === id);
+        if (!entry) return { ok: false, error: 'That capture is no longer in history.' };
+        historyStore.setFavorite(id, !entry.favorite);
+        broadcastHistoryChanged();
+        return { ok: true, favorite: !entry.favorite };
+      } catch (error) {
+        return { ok: false, error: `Could not update the favorite: ${error.message}` };
+      }
+    });
+    ipcMain.handle('history:reveal', (_event, id) => {
+      try {
+        const file = historyStore.imagePath(id);
+        if (!fs.existsSync(file)) return { ok: false, error: 'That capture file is missing.' };
+        shell.showItemInFolder(file);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: `Could not show the file: ${error.message}` };
       }
     });
     ipcMain.handle('history:clear', () => {
@@ -2688,7 +2918,7 @@ function main() {
     ipcMain.handle('settings:set-restore-pins', (_event, enabled) => {
       try {
         settingsStore.save({ restorePins: Boolean(enabled) });
-        if (!enabled) persistPinsNow();
+        persistPinsNow();
         afterSettingsChanged();
         return { ok: true, info: getUiInfo() };
       } catch (error) {
@@ -2704,8 +2934,8 @@ function main() {
           defaultPath: info.effectiveSaveFolder,
           properties: ['openDirectory', 'createDirectory']
         };
-        const result = settingsWindow && !settingsWindow.isDestroyed()
-          ? await dialog.showOpenDialog(settingsWindow, options)
+        const result = mainWindow && !mainWindow.isDestroyed()
+          ? await dialog.showOpenDialog(mainWindow, options)
           : await dialog.showOpenDialog(options);
         if (result.canceled || !result.filePaths.length) {
           return { ok: false, canceled: true, info: getUiInfo() };
@@ -2729,6 +2959,36 @@ function main() {
       }
     });
     ipcMain.handle('settings:set-portable-mode', (_event, enabled) => setPortableMode(enabled));
+    ipcMain.handle('settings:set-theme', (_event, theme) => {
+      try {
+        settingsStore.save({ theme: normalizeTheme(theme) });
+        applyThemePreference();
+        afterSettingsChanged();
+        return { ok: true, info: getUiInfo() };
+      } catch (error) {
+        return { ok: false, error: `Could not save the theme: ${error.message}`, info: getUiInfo() };
+      }
+    });
+    ipcMain.handle('settings:set-capture-delay', (_event, seconds) => {
+      try {
+        settingsStore.save({ captureDelay: normalizeCaptureDelay(seconds) });
+        afterSettingsChanged();
+        return { ok: true, info: getUiInfo() };
+      } catch (error) {
+        return { ok: false, error: `Could not save the capture delay: ${error.message}`, info: getUiInfo() };
+      }
+    });
+    ipcMain.handle('settings:open-save-folder', async () => {
+      const folder = getUiInfo().effectiveSaveFolder;
+      try {
+        fs.mkdirSync(folder, { recursive: true });
+        const error = await shell.openPath(folder);
+        return error ? { ok: false, error } : { ok: true };
+      } catch (error) {
+        return { ok: false, error: error.message };
+      }
+    });
+    ipcMain.on('capture:cancel-countdown', () => cancelCaptureCountdown());
 
     // Stable release updates. Network access only happens from these handlers.
     ipcMain.handle('updates:check', () => {
@@ -2810,6 +3070,13 @@ function main() {
       if (!png) return { ok: false, error: 'Code scanning works on image and GIF pins.' };
       if (!recognition) return { ok: false, error: 'Code scanning is not available in this build.' };
       return recognition.decodeCodes(png);
+    });
+    ipcMain.handle('pin:open-external', async (_event, url) => {
+      if (typeof url !== 'string' || url.length > 2048 || !/^(https?:|mailto:)/i.test(url)) {
+        return { ok: false, error: 'That link cannot be opened.' };
+      }
+      try { await shell.openExternal(url); return { ok: true }; }
+      catch (error) { return { ok: false, error: error.message }; }
     });
     ipcMain.handle('pin:copy-text', async (_event, text) => {
       if (typeof text !== 'string' || !text || text.length > 500000) {
@@ -2940,14 +3207,25 @@ function main() {
       updatesDir: path.join(storage.layout.dataDir, 'updates'),
       fetchImpl: (...args) => fetch(...args),
       onProgress: (progress) => {
-        if (settingsWindow && !settingsWindow.isDestroyed()) {
-          settingsWindow.webContents.send('updates:progress', progress);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('updates:progress', progress);
         }
       }
     });
 
+    applyThemePreference();
+    nativeTheme.on('updated', () => {
+      // Device theme follows the OS live, no restart.
+      applyThemePreference();
+      broadcastInfo();
+    });
+
     registerIpc();
     setupTray();
+    if (!tray && !runningCli && !STARTUP_FLAGS.has('--screenshot') && !STARTUP_FLAGS.has('--paste')) {
+      // No tray (icon missing): never run invisible with no way in.
+      showGalleryWindow();
+    }
 
     const initialRegistration = registerHotkey(currentSettings.hotkey, { initial: true });
     if (!initialRegistration) {
@@ -2989,6 +3267,7 @@ function main() {
   app.whenReady().then(onReady).catch((error) => {
     console.error('[Pinloom] Startup failed:', error);
     dialog.showErrorBox('Pinloom could not start', String(error && error.stack ? error.stack : error));
+    app.exit(1);
   });
 
   app.on('second-instance', (_event, argv) => {

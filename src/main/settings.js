@@ -22,6 +22,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   saveFolder: '',
   startOnLogin: false,
   restorePins: true,
+  theme: 'device',
+  captureDelay: 0,
   lastRegion: null
 });
 
@@ -50,6 +52,18 @@ function normalizeRegion(raw) {
   return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
 }
 
+const THEMES = Object.freeze(['device', 'light', 'dark']);
+const CAPTURE_DELAYS = Object.freeze([0, 3, 5]);
+
+function normalizeTheme(value) {
+  return THEMES.includes(value) ? value : 'device';
+}
+
+function normalizeCaptureDelay(value) {
+  const numeric = Number(value);
+  return CAPTURE_DELAYS.includes(numeric) ? numeric : 0;
+}
+
 function normalizeSettings(raw) {
   const input = raw && typeof raw === 'object' ? raw : {};
   return {
@@ -62,6 +76,8 @@ function normalizeSettings(raw) {
       : '',
     startOnLogin: input.startOnLogin === true,
     restorePins: input.restorePins !== false,
+    theme: normalizeTheme(input.theme),
+    captureDelay: normalizeCaptureDelay(input.captureDelay),
     lastRegion: normalizeRegion(input.lastRegion)
   };
 }
@@ -80,6 +96,8 @@ class SettingsStore {
     } catch (error) {
       if (error && error.code !== 'ENOENT') {
         console.warn(`[Pinloom] Could not read settings, using defaults: ${error.message}`);
+        // Keep the unreadable file instead of overwriting it on next save.
+        try { this.fs.renameSync(this.filePath, `${this.filePath}.bak`); } catch { /* best effort */ }
       }
       this.settings = { ...DEFAULT_SETTINGS };
     }
@@ -111,6 +129,10 @@ module.exports = {
   DEFAULT_EXTRA_HOTKEYS,
   EXTRA_HOTKEY_FIELDS,
   DEFAULT_SETTINGS,
+  THEMES,
+  CAPTURE_DELAYS,
+  normalizeTheme,
+  normalizeCaptureDelay,
   isValidHotkey,
   normalizeRegion,
   normalizeSettings,

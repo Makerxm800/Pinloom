@@ -39,6 +39,9 @@
   const installUpdateBtn = $('installUpdateBtn');
   const cancelDownloadBtn = $('cancelDownloadBtn');
   const releasePageBtn = $('releasePageBtn');
+  const captureHotkeyWarning = $('captureHotkeyWarning');
+  const navSettingsAlert = $('navSettingsAlert');
+  const openFolderBtn = $('openFolderBtn');
 
   const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'OS', 'Fn']);
   const SPECIAL_KEYS = {
@@ -144,9 +147,12 @@
       off.type = 'button';
       off.textContent = 'Turn off';
       actions.append(record, off);
-      row.append(copy, input, actions);
+      const warning = document.createElement('div');
+      warning.className = 'hotkey-warning';
+      warning.hidden = true;
+      row.append(copy, input, actions, warning);
       extraHotkeysEl.appendChild(row);
-      extraRows.set(spec.action, { action: spec.action, row, input, record, off });
+      extraRows.set(spec.action, { action: spec.action, row, input, record, off, warning });
       record.addEventListener('click', () => {
         if (recordingAction === spec.action) stopRecording(true);
         else startRecording(spec.action);
@@ -180,6 +186,31 @@
     restorePinsToggle.addEventListener('change', onRestorePinsToggle);
     loginToggle.addEventListener('change', onLoginToggle);
     chooseFolderBtn.addEventListener('click', chooseFolder);
+    if (openFolderBtn) openFolderBtn.addEventListener('click', async () => {
+      try {
+        const result = await api.openSaveFolder();
+        if (result && !result.ok) showToast(result.error || 'Could not open the save folder.', 'error');
+      } catch (error) {
+        showToast(`Could not open the save folder: ${error.message}`, 'error');
+      }
+    });
+    for (const btn of document.querySelectorAll('[data-delay-choice]')) {
+      btn.addEventListener('click', async () => {
+        if (busy || switching) return;
+        try {
+          const result = await api.setCaptureDelay(Number(btn.dataset.delayChoice));
+          if (result && result.ok) {
+            applyInfo(result.info);
+            const seconds = Number(btn.dataset.delayChoice);
+            showToast(seconds ? `Capture delay: ${seconds} seconds.` : 'Capture delay off.', 'success');
+          } else {
+            showToast((result && result.error) || 'Could not save the capture delay.', 'error');
+          }
+        } catch (error) {
+          showToast(`Could not save the capture delay: ${error.message}`, 'error');
+        }
+      });
+    }
     resetFolderBtn.addEventListener('click', resetFolder);
     portableToggle.addEventListener('change', onPortableToggle);
 
@@ -220,6 +251,13 @@
     loginToggle.disabled = !info.canStartOnLogin || switching;
     loginHint.hidden = Boolean(info.canStartOnLogin);
 
+    for (const btn of document.querySelectorAll('[data-delay-choice]')) {
+      const active = Number(btn.dataset.delayChoice) === Number(info.settings.captureDelay || 0);
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-checked', String(active));
+      btn.disabled = switching;
+    }
+    if (openFolderBtn) openFolderBtn.disabled = switching;
     savePath.textContent = info.effectiveSaveFolder;
     savePath.title = info.effectiveSaveFolder;
     chooseFolderBtn.disabled = switching;
@@ -240,13 +278,12 @@
 
     modeFooter.textContent = info.portable.enabled ? 'Portable mode' : 'Profile storage';
 
-    // A hotkey registration problem and a portable-folder problem stay visible.
-    const shortcutErrors = hotkeyErrors(info);
-    if (shortcutErrors) {
-      setBanner('hotkey', 'A global hotkey is not active', shortcutErrors, 'error');
-    } else if (info.portable.fallbackError) {
+    // Hotkey problems warn inline on their own row (see renderHotkeys),
+    // never as one big banner. Only the portable-folder problem banners.
+    if (navSettingsAlert) navSettingsAlert.hidden = !hotkeyErrors(info);
+    if (info.portable.fallbackError) {
       setBanner('portable', 'Portable mode is not available', `Pinloom could not write beside the app, so it is using the normal profile folder. ${info.portable.fallbackError}`, 'error');
-    } else if (bannerEl.dataset.source === 'hotkey' || bannerEl.dataset.source === 'portable' || bannerEl.dataset.source === 'action') {
+    } else if (bannerEl.dataset.source === 'portable' || bannerEl.dataset.source === 'action') {
       hideBanner();
     }
 
@@ -304,18 +341,77 @@
     return list.join(' ');
   }
 
+  function renderHotkeyWarning(warningEl, rowEl, action) {
+    if (!warningEl) return;
+    const state = info && info.hotkeys ? info.hotkeys[action] : null;
+    const wanted = state ? state.wanted : '';
+    const hasWarning = Boolean(state && state.error && wanted && recordingAction !== action);
+    warningEl.hidden = !hasWarning;
+    if (rowEl) rowEl.classList.toggle('has-warning', hasWarning);
+    if (!hasWarning) {
+      warningEl.replaceChildren();
+      return;
+    }
+    const suggestion = state.suggestion || null;
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('class', 'icon');
+    icon.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#icon-alert');
+    icon.appendChild(use);
+    const copy = document.createElement('span');
+    copy.className = 'hotkey-warning-copy';
+    const strong = document.createElement('strong');
+    strong.textContent = `${prettyHotkey(wanted)} is taken by another app, so this shortcut is off. `;
+    copy.append(strong, document.createTextNode(
+      suggestion
+        ? 'Pick the free shortcut below, or record your own. Nothing changes until you choose.'
+        : 'Record a different shortcut to turn it back on.'
+    ));
+    const actions = document.createElement('span');
+    actions.className = 'hotkey-warning-actions';
+    if (suggestion) {
+      const useBtn = document.createElement('button');
+      useBtn.type = 'button';
+      useBtn.className = 'btn btn-sm btn-suggest';
+      useBtn.disabled = busy || switching;
+      useBtn.append(document.createTextNode('Use '));
+      const kbd = document.createElement('kbd');
+      kbd.textContent = prettyHotkey(suggestion);
+      useBtn.append(kbd);
+      useBtn.addEventListener('click', () => saveHotkey(action, suggestion));
+      actions.appendChild(useBtn);
+    }
+    const recordAnother = document.createElement('button');
+    recordAnother.type = 'button';
+    recordAnother.className = 'btn btn-sm btn-quiet';
+    recordAnother.textContent = 'Record another';
+    recordAnother.disabled = busy || switching;
+    recordAnother.addEventListener('click', () => startRecording(action));
+    actions.appendChild(recordAnother);
+    warningEl.replaceChildren(icon, copy, actions);
+  }
+
   function renderHotkeys() {
     if (!info) return;
     if (recordingAction !== 'capture') {
+      const captureState = info.hotkeys ? info.hotkeys.capture : null;
       hotkeyInput.value = prettyHotkey(info.settings.hotkey);
       hotkeyInput.classList.remove('is-recording');
-      hotkeyInput.classList.remove('is-error');
-      hotkeyInput.title = 'Click to record a new shortcut';
+      hotkeyInput.classList.toggle('is-error', Boolean(captureState && captureState.error));
+      hotkeyInput.title = captureState && captureState.error
+        ? captureState.error
+        : 'Click to record a new shortcut';
       hotkeyInput.disabled = switching;
       recordBtn.textContent = 'Record shortcut';
       recordBtn.disabled = switching;
       resetHotkeyBtn.disabled = switching || info.settings.hotkey === 'F1';
     }
+    renderHotkeyWarning(
+      captureHotkeyWarning,
+      document.querySelector('.hotkey-map-row[data-action="capture"]'),
+      'capture'
+    );
     for (const [action, entry] of extraRows) {
       if (recordingAction === action) continue;
       const state = info.hotkeys && info.hotkeys[action] ? info.hotkeys[action] : null;
@@ -329,6 +425,7 @@
       entry.record.textContent = 'Record shortcut';
       entry.record.disabled = switching;
       entry.off.disabled = switching || !wanted;
+      renderHotkeyWarning(entry.warning, entry.row, action);
     }
   }
 
@@ -447,7 +544,7 @@
         else if (info) applyInfo(info);
         hotkeyHint.className = 'hint is-error';
         hotkeyHint.textContent = (result && result.error) || 'That hotkey could not be registered.';
-        showActionError((result && result.error) || 'That hotkey could not be registered.');
+        showToast((result && result.error) || 'That hotkey could not be registered.', 'error');
       }
     } catch (error) {
       console.error(error);
@@ -457,10 +554,7 @@
       busy = false;
       setHotkeyControlsDisabled(switching);
       renderHotkeys();
-      if (info) {
-        const shortcutErrors = hotkeyErrors(info);
-        if (shortcutErrors) setBanner('hotkey', 'A global hotkey is not active', shortcutErrors, 'error');
-      }
+      if (navSettingsAlert && info) navSettingsAlert.hidden = !hotkeyErrors(info);
     }
   }
 

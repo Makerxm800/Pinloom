@@ -54,3 +54,10 @@ test('textColorFor picks readable dark or light text', () => {
   assert.equal(Color.textColorFor({ r: 255, g: 220, b: 0 }), '#0b0d12');
   assert.equal(Color.textColorFor({ r: 30, g: 40, b: 120 }), '#ffffff');
 });
+
+test('parseColor rejects trailing junk and textColorFor uses contrast ratio', () => {
+  assert.equal(Color.parseColor('rgb(12abc, 0, 0)'), null);
+  assert.equal(Color.parseColor('hsl(120foo, 50%, 50%)'), null);
+  assert.equal(Color.textColorFor({ r: 153, g: 153, b: 153 }), '#0b0d12');
+  assert.equal(Color.textColorFor({ r: 10, g: 132, b: 255 }), '#0b0d12');
+});

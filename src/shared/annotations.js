@@ -204,7 +204,7 @@
       if (existing >= 0) result.splice(existing, 1, preset);
       else result.push(preset);
     }
-    return result.slice(-PRESET_LIMIT);
+    return result.slice(0, PRESET_LIMIT);
   }
 
   /** Add a preset (same name replaces the old one) and keep the newest first. */
@@ -357,7 +357,7 @@
       const dx = (px - cx) / rx;
       const dy = (py - cy) / ry;
       const normalized = Math.sqrt(dx * dx + dy * dy);
-      const edgeDistance = Math.abs(normalized - 1) * Math.min(rx, ry);
+      const edgeDistance = Math.abs(normalized - 1) * Math.hypot((px - cx) / normalized, (py - cy) / normalized);
       return edgeDistance <= lineWidth / 2 + tol;
     }
     if (type === 'line' || type === 'arrow') {
@@ -401,16 +401,15 @@
     return false;
   }
 
-  /** Remove every annotation touched by the eraser at a point. */
+  /** Remove the topmost annotation touched by the eraser at a point. */
   function eraseAt(annotations, point, tolerance = 0, scale = 1) {
     const list = Array.isArray(annotations) ? annotations : [];
-    const remaining = [];
-    let removed = 0;
-    for (const annotation of list) {
-      if (hitTestAnnotation(annotation, point, tolerance, scale)) removed += 1;
-      else remaining.push(annotation);
+    for (let index = list.length - 1; index >= 0; index -= 1) {
+      if (hitTestAnnotation(list[index], point, tolerance, scale)) {
+        return { remaining: list.filter((_, i) => i !== index), removed: 1 };
+      }
     }
-    return { remaining, removed };
+    return { remaining: list.slice(), removed: 0 };
   }
 
   return {

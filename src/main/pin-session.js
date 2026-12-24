@@ -141,7 +141,7 @@ class PinSessionStore {
     }
   }
 
-  save(state) {
+  save(state, { prune = true } = {}) {
     const normalized = normalizeState(state);
     this.fs.mkdirSync(this.dir, { recursive: true });
     const tempFile = `${this.statePath}.${process.pid}.tmp`;
@@ -152,7 +152,7 @@ class PinSessionStore {
       try { this.fs.unlinkSync(tempFile); } catch { /* ignore */ }
       throw error;
     }
-    this.pruneFiles(new Set(normalized.pins.map((pin) => pin.file).filter(Boolean)));
+    if (prune) this.pruneFiles(new Set(normalized.pins.map((pin) => pin.file).filter(Boolean)));
     return normalized;
   }
 
