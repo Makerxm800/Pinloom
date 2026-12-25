@@ -25,6 +25,20 @@
 
 Pinloom captures any part of your screen, lets you mark it up, then copies it, saves it, or pins it on top of everything else so you can keep it in view while you work. Everything runs locally on your computer — no account, no telemetry.
 
+<p align="center">
+  <img src="docs/screenshots/hero.png" alt="Pinloom — History and Settings popup" width="720">
+</p>
+
+## Screenshots
+
+| History | Settings popup |
+| --- | --- |
+| ![Pinloom History in dark theme](docs/screenshots/history-dark.png) | ![Pinloom Settings popup in dark theme](docs/screenshots/settings-popup-dark.png) |
+| **Annotation toolbar + save format picker** | **Move toggle** |
+| ![Pinloom annotation toolbar with the PNG/JPG/WebP/GIF format picker open](docs/screenshots/toolbar-format-picker.png) | ![Pinloom Move toggle with selection handles](docs/screenshots/move-toggle.png) |
+| **History in light theme** | |
+| ![Pinloom History in light theme](docs/screenshots/history-light.png) | |
+
 ## Download
 
 Get the newest version from **[Releases](https://github.com/Makerxm800/Pinloom/releases/latest)**:
