@@ -6,6 +6,10 @@ on:
       - main
     tags:
       - "v*"
+    # Docs-only pushes do not need test/build runs.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   pull_request:
   workflow_dispatch:
 
