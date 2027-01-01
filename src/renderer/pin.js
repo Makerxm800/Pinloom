@@ -1,7 +1,10 @@
 (() => {
   'use strict';
 
-  document.documentElement.dataset.theme = new URLSearchParams(window.location.search).get('theme') === 'light' ? 'light' : 'dark';
+  const pinParams = new URLSearchParams(window.location.search);
+  document.documentElement.dataset.theme = pinParams.get('theme') === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.style = pinParams.get('style') || 'pinloom';
+  document.documentElement.dataset.corner = pinParams.get('corner') || 'rounded';
   const api = window.pinloomPin;
   const PinContent = window.PinloomPinContent;
   const $ = (id) => document.getElementById(id);
@@ -162,6 +165,9 @@
   function applyView(next) {
     const source = next && typeof next === 'object' ? next : {};
     view = { thumbnail: Boolean(source.thumbnail), clickThrough: Boolean(source.clickThrough) };
+    if (source.cornerShape) document.documentElement.dataset.corner = source.cornerShape;
+    if (source.style) document.documentElement.dataset.style = source.style;
+    if (source.theme) document.documentElement.dataset.theme = source.theme === 'light' ? 'light' : 'dark';
     pinEl.classList.toggle('thumbnail', view.thumbnail);
     pinEl.classList.toggle('click-through', view.clickThrough);
     thumbBtn.setAttribute('aria-pressed', view.thumbnail ? 'true' : 'false');

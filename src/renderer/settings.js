@@ -21,6 +21,7 @@
   const resetFolderBtn = $('resetFolderBtn');
   const portableToggle = $('portableToggle');
   const portablePath = $('portablePath');
+  const activeDataPath = $('activeDataPath');
   const portableHint = $('portableHint');
   const versionLabel = $('versionLabel');
   const versionLabel2 = $('versionLabel2');
@@ -63,9 +64,9 @@
   };
   const DEFAULT_HOTKEY_HINT = 'Click Record shortcut, then press the keys you want. Press Esc to cancel. Use F1–F12 or a combination with Ctrl, Alt, or Cmd. Every shortcut is optional except the screenshot hotkey.';
   const EXTRA_ROWS = [
-    { action: 'paste', title: 'Paste clipboard as pin', text: 'Pin the clipboard image, text, colour, GIF, or local image path.', field: 'pasteHotkey' },
-    { action: 'togglePins', title: 'Hide or show all pins', text: 'Hide every pinned window, or show them again.', field: 'togglePinsHotkey' },
-    { action: 'repeatRegion', title: 'Repeat last region', text: 'Capture, copy, and keep the last region you selected.', field: 'repeatRegionHotkey' }
+    { action: 'paste', icon: 'icon-clipboard', title: 'Paste clipboard as pin', text: 'Pin the clipboard image, text, colour, GIF, or local image path.', field: 'pasteHotkey' },
+    { action: 'togglePins', icon: 'icon-eye', title: 'Hide or show all pins', text: 'Hide every pinned window, or show them again.', field: 'togglePinsHotkey' },
+    { action: 'repeatRegion', icon: 'icon-repeat', title: 'Repeat last region', text: 'Capture, copy, and keep the last region you selected.', field: 'repeatRegionHotkey' }
   ];
   const EXTRA_FIELDS = Object.fromEntries(EXTRA_ROWS.map((row) => [row.action, row.field]));
   const INSTALL_LABELS = {
@@ -123,6 +124,9 @@
       const row = document.createElement('div');
       row.className = 'hotkey-map-row';
       row.dataset.action = spec.action;
+      const rowIcon = document.createElement('div');
+      rowIcon.className = 'panel-icon hotkey-row-icon';
+      rowIcon.innerHTML = `<svg class="icon"><use href="#${spec.icon}"></use></svg>`;
       const copy = document.createElement('div');
       copy.className = 'hotkey-map-copy';
       const title = document.createElement('strong');
@@ -150,7 +154,7 @@
       const warning = document.createElement('div');
       warning.className = 'hotkey-warning';
       warning.hidden = true;
-      row.append(copy, input, actions, warning);
+      row.append(rowIcon, copy, input, actions, warning);
       extraHotkeysEl.appendChild(row);
       extraRows.set(spec.action, { action: spec.action, row, input, record, off, warning });
       record.addEventListener('click', () => {
@@ -211,6 +215,101 @@
         }
       });
     }
+    const trayToggle = document.getElementById('trayToggle');
+    if (trayToggle) trayToggle.addEventListener('change', async () => {
+      try {
+        const result = await api.setTrayIcon(trayToggle.checked);
+        if (result && result.info) applyInfo(result.info);
+        if (result && result.ok) {
+          showToast(trayToggle.checked ? 'Tray icon on.' : 'Tray icon off — it will not come back on its own.', 'success');
+        } else {
+          showToast((result && result.error) || 'Could not save the tray setting.', 'error');
+        }
+      } catch (error) {
+        showToast(`Could not save the tray setting: ${error.message}`, 'error');
+        if (info) applyInfo(info);
+      }
+    });
+    const flashToggle = document.getElementById('flashToggle');
+    if (flashToggle) flashToggle.addEventListener('change', async () => {
+      try {
+        const result = await api.setCaptureFlash(flashToggle.checked);
+        if (result && result.info) applyInfo(result.info);
+        if (!result || !result.ok) showToast((result && result.error) || 'Could not save the flash setting.', 'error');
+      } catch (error) {
+        showToast(`Could not save the flash setting: ${error.message}`, 'error');
+        if (info) applyInfo(info);
+      }
+    });
+    for (const btn of document.querySelectorAll('[data-corner-choice]')) {
+      btn.addEventListener('click', async () => {
+        try {
+          const result = await api.setCornerShape(btn.dataset.cornerChoice);
+          if (result && result.info) applyInfo(result.info);
+          if (result && result.ok) {
+            const label = btn.dataset.cornerChoice[0].toUpperCase() + btn.dataset.cornerChoice.slice(1);
+            showToast(`Corner shape: ${label}.`, 'success');
+          } else {
+            showToast((result && result.error) || 'Could not save the corner shape.', 'error');
+          }
+        } catch (error) {
+          showToast(`Could not save the corner shape: ${error.message}`, 'error');
+        }
+      });
+    }
+    for (const btn of document.querySelectorAll('[data-ui-size-choice]')) {
+      btn.addEventListener('click', async () => {
+        try {
+          const result = await api.setInterfaceSize(btn.dataset.uiSizeChoice);
+          if (result && result.info) applyInfo(result.info);
+          if (result && result.ok) {
+            const label = btn.dataset.uiSizeChoice[0].toUpperCase() + btn.dataset.uiSizeChoice.slice(1);
+            showToast(`Interface size: ${label}.`, 'success');
+          } else {
+            showToast((result && result.error) || 'Could not save the interface size.', 'error');
+          }
+        } catch (error) {
+          showToast(`Could not save the interface size: ${error.message}`, 'error');
+        }
+      });
+    }
+    const nameInput = document.getElementById('screenshotNameInput');
+    const namePreview = document.getElementById('screenshotNamePreview');
+    const previewName = () => {
+      if (!nameInput || !namePreview) return;
+      const now = new Date();
+      const pad = (v) => String(v).padStart(2, '0');
+      const day = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+      const time = `${pad(now.getHours())}-${pad(now.getMinutes())}`;
+      const filled = (nameInput.value || 'Pinloom screenshot {date} {time}')
+        .replace(/\{datetime\}/g, `${day} ${time}`).replace(/\{date\}/g, day).replace(/\{time\}/g, time)
+        .replace(/[<>:"/\\|?*]/g, ' ').replace(/\s+/g, ' ').trim().replace(/\.(png|jpe?g|webp|gif)$/i, '');
+      namePreview.textContent = `${filled || `Pinloom screenshot ${day} ${time}`}.png`;
+    };
+    if (nameInput) {
+      nameInput.addEventListener('input', previewName);
+      nameInput.addEventListener('change', async () => {
+        try {
+          const result = await api.setScreenshotName(nameInput.value);
+          if (result && result.info) applyInfo(result.info);
+          if (result && result.ok) showToast('Screenshot file name saved.', 'success');
+          else showToast((result && result.error) || 'Could not save the screenshot name.', 'error');
+        } catch (error) {
+          showToast(`Could not save the screenshot name: ${error.message}`, 'error');
+          if (info) applyInfo(info);
+        }
+      });
+    }
+    const nameResetBtn = document.getElementById('screenshotNameResetBtn');
+    if (nameResetBtn) nameResetBtn.addEventListener('click', async () => {
+      try {
+        const result = await api.setScreenshotName('Pinloom screenshot {date} {time}');
+        if (result && result.info) applyInfo(result.info);
+        if (result && result.ok) showToast('Screenshot file name back to default.', 'success');
+      } catch (error) {
+        showToast(`Could not reset the screenshot name: ${error.message}`, 'error');
+      }
+    });
     resetFolderBtn.addEventListener('click', resetFolder);
     portableToggle.addEventListener('change', onPortableToggle);
 
@@ -249,7 +348,21 @@
 
     loginToggle.checked = Boolean(info.settings.startOnLogin);
     loginToggle.disabled = !info.canStartOnLogin || switching;
-    loginHint.hidden = Boolean(info.canStartOnLogin);
+    if (!info.canStartOnLogin) {
+      loginHint.hidden = false;
+      loginHint.textContent = 'Start on login is available in packaged builds (installed or portable), not in development.';
+    } else if (info.portable && info.portable.requestedEnabled && info.platform === 'linux') {
+      // Honest exception: Linux autostart lives in the user config
+      // folder even in portable mode; the entry is refreshed on
+      // every start so a moved AppImage keeps working.
+      loginHint.hidden = false;
+      loginHint.textContent = 'Portable note: on Linux the start-on-login entry itself lives in your user config folder (the operating system owns it). Pinloom refreshes it on every start, so moving this copy keeps it working.';
+    } else if (info.portable && info.portable.requestedEnabled) {
+      loginHint.hidden = false;
+      loginHint.textContent = 'Portable note: the start-on-login entry points at this copy and is refreshed on every start, so moving it keeps working.';
+    } else {
+      loginHint.hidden = true;
+    }
 
     for (const btn of document.querySelectorAll('[data-delay-choice]')) {
       const active = Number(btn.dataset.delayChoice) === Number(info.settings.captureDelay || 0);
@@ -257,26 +370,75 @@
       btn.setAttribute('aria-checked', String(active));
       btn.disabled = switching;
     }
+    const trayToggle = document.getElementById('trayToggle');
+    if (trayToggle) {
+      trayToggle.checked = info.settings.showTrayIcon !== false;
+      trayToggle.disabled = switching;
+    }
+    const trayHint = document.getElementById('trayHint');
+    if (trayHint) {
+      const failed = info.tray && info.tray.failed && info.settings.showTrayIcon !== false;
+      trayHint.hidden = !failed;
+      if (failed) trayHint.textContent = 'The tray icon could not be created on this system, so Pinloom keeps its window reachable instead. Turn the toggle off and on to try again.';
+    }
+    const flashToggle = document.getElementById('flashToggle');
+    if (flashToggle) {
+      flashToggle.checked = info.settings.captureFlash !== false;
+      flashToggle.disabled = switching;
+    }
+    for (const btn of document.querySelectorAll('[data-ui-size-choice]')) {
+      const active = btn.dataset.uiSizeChoice === (info.settings.interfaceSize || 'normal');
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-checked', String(active));
+      btn.disabled = switching;
+    }
+    const nameInput = document.getElementById('screenshotNameInput');
+    if (nameInput && document.activeElement !== nameInput) {
+      nameInput.value = info.settings.screenshotNameTemplate || 'Pinloom screenshot {date} {time}';
+      nameInput.dispatchEvent(new Event('input'));
+    }
+    for (const btn of document.querySelectorAll('[data-corner-choice]')) {
+      const active = btn.dataset.cornerChoice === (info.settings.cornerShape || 'rounded');
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-checked', String(active));
+      btn.disabled = switching;
+    }
+    if (window.pinloomShell && window.pinloomShell.moveAllIndicators) {
+      requestAnimationFrame(window.pinloomShell.moveAllIndicators);
+    }
     if (openFolderBtn) openFolderBtn.disabled = switching;
     savePath.textContent = info.effectiveSaveFolder;
     savePath.title = info.effectiveSaveFolder;
     chooseFolderBtn.disabled = switching;
     resetFolderBtn.disabled = switching || !info.settings.saveFolder;
 
-    portableToggle.checked = Boolean(info.portable.enabled);
+    // Checked shows what was requested; in the not-writable fallback
+    // portable was requested but profile storage is active, and the
+    // user can uncheck to remove the marker and stop the warning.
+    portableToggle.checked = Boolean(info.portable.requestedEnabled ?? info.portable.enabled);
     portableToggle.disabled = Boolean(info.portable.forced) || switching;
     portablePath.textContent = info.portable.portableDataDir;
     portablePath.title = info.portable.portableDataDir;
+    if (activeDataPath) {
+      activeDataPath.textContent = info.portable.activeDataDir || info.dataDir || '';
+      activeDataPath.title = activeDataPath.textContent;
+    }
 
-    if (info.portable.forced) {
+    if (info.portable.forcedUnavailable) {
+      portableHint.textContent = 'This portable copy could not write beside the app, so it is using the profile folder above for now. Move Pinloom to a writable folder and restart it. Portable mode cannot be turned off here.';
+    } else if (info.portable.forced) {
       portableHint.textContent = 'Portable mode is fixed by this build or launch option. It cannot be changed here.';
     } else if (info.portable.fallbackError) {
-      portableHint.textContent = 'The folder beside the app is not writable, so Pinloom is using the normal profile folder.';
+      portableHint.textContent = 'Portable mode was requested, but the folder beside the app is not writable, so Pinloom is using the profile folder above. Fix the folder permissions and restart, or turn this off to stop asking.';
+    } else if (info.portable.enabled) {
+      portableHint.textContent = 'Portable mode is on: data lives in Pinloom-data beside the app. Changing this option restarts Pinloom.';
     } else {
       portableHint.textContent = 'When on, Pinloom stores data in Pinloom-data beside the app. Changing this option restarts Pinloom.';
     }
 
-    modeFooter.textContent = info.portable.enabled ? 'Portable mode' : 'Profile storage';
+    modeFooter.textContent = info.portable.enabled
+      ? `Portable mode · ${info.portable.activeDataDir || info.dataDir || ''}`
+      : `Profile storage · ${info.portable.activeDataDir || info.dataDir || ''}`;
 
     // Hotkey problems warn inline on their own row (see renderHotkeys),
     // never as one big banner. Only the portable-folder problem banners.
@@ -679,8 +841,8 @@
     }
     const wanted = portableToggle.checked;
     const message = wanted
-      ? `Turn on portable mode?\n\nPinloom will keep settings, history, and saves in:\n${info.portable.portableDataDir}\n\nPinloom will restart to apply this.`
-      : 'Turn off portable mode?\n\nPinloom will use the normal profile folder and restart. The Pinloom-data folder stays on disk but is no longer used.';
+      ? `Turn on portable mode?\n\nPinloom will keep settings, history, pins, and saves in:\n${info.portable.portableDataDir}\n\nSettings already saved there are kept. A custom save folder outside Pinloom-data resets to Pinloom-data/saves.\n\nPinloom will restart to apply this.`
+      : 'Turn off portable mode?\n\nPinloom will use the normal profile folder and restart. Settings already saved there are kept, and the Pinloom-data folder stays on disk but is no longer used.';
     if (!window.confirm(message)) {
       portableToggle.checked = info.portable.enabled;
       return;

@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'self'">
   <title>Pinloom capture countdown</title>
+  <link rel="stylesheet" href="themes.css">
   <style>
     :root { color-scheme: dark; font-family: ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif; }
     * { box-sizing: border-box; }
@@ -11,15 +12,15 @@
     .pill {
       display: flex; align-items: center; gap: 13px; height: 68px; margin: 4px;
       padding: 0 12px 0 18px; border-radius: 20px;
-      border: 1px solid rgba(255,255,255,.16);
-      background: rgba(13,16,27,.94); color: #f2f5fb;
+      border: 1px solid var(--line, rgba(255,255,255,.16));
+      background: var(--panel, rgba(13,16,27,.94)); color: #f2f5fb;
       box-shadow: 0 20px 52px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.08);
       backdrop-filter: blur(18px);
     }
     .count {
       display: grid; place-items: center; width: 42px; height: 42px; flex: 0 0 42px;
       border-radius: 50%; font-size: 20px; font-weight: 800; color: #fff;
-      background: linear-gradient(135deg, #5b8cff, #8b5cf6);
+      background: var(--accent-grad, linear-gradient(135deg, #5b8cff, #8b5cf6));
       box-shadow: 0 8px 22px rgba(96,96,240,.45);
     }
     .copy { flex: 1; min-width: 0; }
@@ -27,7 +28,7 @@
     .copy span { color: #9aa7c2; font-size: 12px; }
     button {
       height: 36px; padding: 0 14px; border-radius: 11px; cursor: pointer;
-      border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.07);
+      border: 1px solid var(--line, rgba(255,255,255,.16)); background: rgba(255,255,255,.07);
       color: #f2f5fb; font: inherit; font-size: 13px; font-weight: 650;
     }
     button:hover { background: rgba(255,255,255,.13); }

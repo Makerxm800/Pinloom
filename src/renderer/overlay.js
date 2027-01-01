@@ -1,7 +1,24 @@
 (() => {
   'use strict';
 
-  document.documentElement.dataset.theme = new URLSearchParams(window.location.search).get('theme') === 'light' ? 'light' : 'dark';
+  const overlayParams = new URLSearchParams(window.location.search);
+  document.documentElement.dataset.theme = overlayParams.get('theme') === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.style = overlayParams.get('style') || 'pinloom';
+  document.documentElement.dataset.corner = overlayParams.get('corner') || 'rounded';
+  document.documentElement.dataset.uiSize = ['compact', 'large'].includes(overlayParams.get('uiSize')) ? overlayParams.get('uiSize') : 'normal';
+  const cornerRadius = () => {
+    const shape = document.documentElement.dataset.corner;
+    return shape === 'square' ? 0 : shape === 'soft' ? 8 : 16;
+  };
+  function roundedRectPath(context, x, y, width, height) {
+    const radius = Math.min(cornerRadius(), width / 2, height / 2);
+    context.beginPath();
+    if (radius > 0 && typeof context.roundRect === 'function') {
+      context.roundRect(x, y, width, height, radius);
+    } else {
+      context.rect(x, y, width, height);
+    }
+  }
   const api = window.pinloom;
   const Geo = window.PinloomGeometry;
   const Color = window.PinloomColor;
@@ -907,8 +924,10 @@
     toolbarEl.hidden = false;
     toolbarEl.style.visibility = 'hidden';
 
-    const tw = toolbarEl.offsetWidth;
-    const th = toolbarEl.offsetHeight;
+    // getBoundingClientRect includes the interface-size zoom.
+    const toolbarRect = toolbarEl.getBoundingClientRect();
+    const tw = toolbarRect.width;
+    const th = toolbarRect.height;
     const maxLeft = Math.max(margin, window.innerWidth - tw - margin);
     const left = clamp(Math.round(sel.x + sel.width / 2 - tw / 2), margin, maxLeft);
     let top = sel.y + sel.height + gap;
@@ -1830,15 +1849,15 @@
       const height = Math.abs(annotation.y2 - annotation.y1);
       applyShadow(context, style, scale);
       if (style.fill !== 'none') {
-        context.beginPath();
-        context.rect(x, y, width, height);
+        roundedRectPath(context, x, y, width, height);
         fillShape(context, annotation.color, Annot.fillAlpha(style.fill));
       }
       context.strokeStyle = annotation.color;
       context.lineWidth = lineWidth;
-      context.lineJoin = 'miter';
+      context.lineJoin = 'round';
       applyStrokeStyle(context, style, lineWidth, scale, 'butt');
-      context.strokeRect(x, y, width, height);
+      roundedRectPath(context, x, y, width, height);
+      context.stroke();
     } else if (annotation.type === 'ellipse') {
       const cx = (annotation.x1 + annotation.x2) / 2;
       const cy = (annotation.y1 + annotation.y2) / 2;

@@ -24,7 +24,7 @@
   const countLabel = $('countLabel');
   const hotkeyLabel = $('hotkeyLabel');
   const emptyHotkey = $('emptyHotkey');
-  const storageNote = $('storageNote');
+  const storageNote = $('infoStorage');
   const toastEl = $('toast');
   const cardTemplate = $('cardTemplate');
 
@@ -37,6 +37,7 @@
   let searchQuery = '';
   let sortMode = 'newest';
   let favoritesOnly = false;
+  let viewMode = 'grid';
 
   bindEvents();
   api.onHistoryChanged(() => { loadHistory(); });
@@ -60,6 +61,20 @@
     sortSelect.addEventListener('change', () => {
       sortMode = sortSelect.value;
       render();
+    });
+    const viewGridBtn = $('viewGridBtn');
+    const viewListBtn = $('viewListBtn');
+    if (viewGridBtn) viewGridBtn.addEventListener('click', () => setViewMode('grid', true));
+    if (viewListBtn) viewListBtn.addEventListener('click', () => setViewMode('list', true));
+    gridEl.addEventListener('dblclick', async (event) => {
+      const card = event.target.closest('.shot');
+      if (!card || event.target.closest('button')) return;
+      try {
+        const result = await api.openHistory(card.dataset.id);
+        if (result && !result.ok && result.error) showToast(result.error, 'error');
+      } catch (error) {
+        showToast(`Could not open this capture: ${error.message}`, 'error');
+      }
     });
     filterAllBtn.addEventListener('click', () => setFavoritesOnly(false));
     filterFavoritesBtn.addEventListener('click', () => setFavoritesOnly(true));
@@ -91,12 +106,28 @@
     const label = prettyHotkey(info.settings && info.settings.hotkey);
     hotkeyLabel.textContent = label;
     emptyHotkey.textContent = label;
-    if (info.portable && info.portable.enabled) {
-      storageNote.textContent = 'Portable mode · stored beside the app';
-    } else {
-      storageNote.textContent = 'Stored on this computer';
+    const shortcutKeys = {
+      capture: info.settings && info.settings.hotkey,
+      paste: info.settings && info.settings.pasteHotkey,
+      togglePins: info.settings && info.settings.togglePinsHotkey,
+      repeatRegion: info.settings && info.settings.repeatRegionHotkey
+    };
+    for (const [action, accelerator] of Object.entries(shortcutKeys)) {
+      const row = document.querySelector(`[data-shortcut-row="${action}"]`);
+      const key = document.querySelector(`[data-shortcut-key="${action}"]`);
+      if (!row || !key) continue;
+      row.hidden = !accelerator;
+      if (accelerator) key.textContent = prettyHotkey(accelerator);
     }
-    storageNote.title = info.dataDir ? `History folder: ${info.dataDir}` : '';
+    if (storageNote) {
+      const activeDir = (info.portable && info.portable.activeDataDir) || info.dataDir || '';
+      storageNote.textContent = info.portable && info.portable.enabled
+        ? `Portable mode · ${activeDir}`
+        : `Profile storage · ${activeDir}`;
+      storageNote.title = activeDir;
+    }
+    const savedView = info.settings && info.settings.historyView === 'list' ? 'list' : 'grid';
+    if (savedView !== viewMode) setViewMode(savedView, false);
   }
 
   async function loadHistory() {
@@ -138,12 +169,37 @@
     countLabel.textContent = 'History unavailable';
   }
 
+  function setViewMode(mode, persist) {
+    viewMode = mode === 'list' ? 'list' : 'grid';
+    gridEl.classList.toggle('is-list', viewMode === 'list');
+    const viewGridBtn = $('viewGridBtn');
+    const viewListBtn = $('viewListBtn');
+    if (viewGridBtn) {
+      viewGridBtn.classList.toggle('is-active', viewMode === 'grid');
+      viewGridBtn.setAttribute('aria-pressed', String(viewMode === 'grid'));
+    }
+    if (viewListBtn) {
+      viewListBtn.classList.toggle('is-active', viewMode === 'list');
+      viewListBtn.setAttribute('aria-pressed', String(viewMode === 'list'));
+    }
+    if (window.pinloomShell && window.pinloomShell.moveAllIndicators) {
+      requestAnimationFrame(window.pinloomShell.moveAllIndicators);
+    }
+    render();
+    if (persist && api.setHistoryView) {
+      api.setHistoryView(viewMode).catch((error) => console.error(error));
+    }
+  }
+
   function setFavoritesOnly(value) {
     favoritesOnly = Boolean(value);
     filterAllBtn.classList.toggle('is-active', !favoritesOnly);
     filterAllBtn.setAttribute('aria-pressed', String(!favoritesOnly));
     filterFavoritesBtn.classList.toggle('is-active', favoritesOnly);
     filterFavoritesBtn.setAttribute('aria-pressed', String(favoritesOnly));
+    if (window.pinloomShell && window.pinloomShell.moveAllIndicators) {
+      requestAnimationFrame(window.pinloomShell.moveAllIndicators);
+    }
     render();
   }
 
@@ -290,10 +346,23 @@
       let result;
       if (action === 'copy') {
         result = await api.copyHistory(id);
-        if (result && result.ok) showToast('Copied to clipboard.', 'success');
+        if (result && result.ok) {
+          showToast('Copied to clipboard.', 'success');
+          const label = button.querySelector('span');
+          if (label) {
+            const original = label.textContent;
+            label.textContent = 'Copied';
+            button.classList.add('is-done');
+            setTimeout(() => { label.textContent = original; button.classList.remove('is-done'); }, 1400);
+          }
+        }
       } else if (action === 'pin') {
         result = await api.pinHistory(id);
-        if (result && result.ok) showToast('Pinned to screen.', 'success');
+        if (result && result.ok) {
+          showToast('Pinned to screen.', 'success');
+          button.classList.add('is-done');
+          setTimeout(() => button.classList.remove('is-done'), 1400);
+        }
       } else if (action === 'save') {
         result = await api.saveHistoryAs(id);
         if (result && result.ok) {
@@ -301,11 +370,18 @@
           showToast(fileName ? `Saved as ${fileName}.` : 'Saved.', 'success');
         }
       } else if (action === 'favorite') {
+        button.classList.remove('is-popping');
+        void button.offsetWidth;
+        button.classList.add('is-popping');
         result = await api.toggleFavorite(id);
         if (result && result.ok) showToast(result.favorite ? 'Added to favorites.' : 'Removed from favorites.', 'success');
       } else if (action === 'reveal') {
         result = await api.revealHistory(id);
+        if (result && result.ok) showToast('Shown in folder.', 'success');
       } else if (action === 'delete') {
+        if (!window.confirm('Delete this capture from history? This cannot be undone.')) return;
+        card.classList.add('is-deleting');
+        await new Promise((resolve) => setTimeout(resolve, 230));
         result = await api.deleteHistory(id);
         if (result && result.ok) showToast('Capture deleted.', 'success');
         else showToast((result && result.error) || 'Could not delete this capture.', 'error');

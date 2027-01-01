@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <title>Pinloom capture flash</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+    .flash {
+      position: fixed; inset: 0;
+      background: rgba(255, 255, 255, 0.92);
+      box-shadow: inset 0 0 0 2px rgba(91, 140, 255, 0.9);
+      animation: flash-out 0.46s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+      pointer-events: none;
+    }
+    body[data-corner="rounded"] .flash { border-radius: 16px; }
+    body[data-corner="soft"] .flash { border-radius: 8px; }
+    body[data-corner="square"] .flash { border-radius: 0; }
+    @keyframes flash-out {
+      from { opacity: 1; }
+      to { opacity: 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .flash { animation-duration: 0.01s; }
+    }
+  </style>
+</head>
+<body>
+  <div class="flash"></div>
+  <script>
+    document.body.dataset.corner = new URLSearchParams(location.search).get('corner') || 'rounded';
+  </script>
+</body>
+</html>
