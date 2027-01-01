@@ -33,7 +33,89 @@ function getPortableBaseDir({ isPackaged, execPath, appPath, env = process.env, 
 }
 
 function isForcedPortable(env = process.env, argv = []) {
-  return Boolean(env.PORTABLE_EXECUTABLE_DIR) || env.PINLOOM_PORTABLE === '1' || argv.includes('--portable');
+  return Boolean(env.PORTABLE_EXECUTABLE_DIR)
+    || Boolean(env.PORTABLE_EXECUTABLE_FILE)
+    || env.PINLOOM_PORTABLE === '1'
+    || argv.includes('--portable');
+}
+
+/**
+ * Chromium auxiliary folders. In portable mode every one of these is
+ * explicitly redirected under Pinloom-data so session data, logs and
+ * crash dumps cannot drift into the user profile.
+ */
+function portableAuxPaths(dataDir) {
+  return {
+    userData: dataDir,
+    sessionData: path.join(dataDir, 'session'),
+    logs: path.join(dataDir, 'logs'),
+    crashDumps: path.join(dataDir, 'crash-dumps')
+  };
+}
+
+function defaultInstanceLockPath({ env = process.env, tmpDir, userName = '' } = {}) {
+  if (env.PINLOOM_INSTANCE_LOCK_PATH) return path.resolve(env.PINLOOM_INSTANCE_LOCK_PATH);
+  const safeUser = String(userName || 'user').replace(/[^A-Za-z0-9._-]+/g, '_') || 'user';
+  return path.join(tmpDir, `pinloom-${safeUser}.instance.lock`);
+}
+
+function pidIsAlive(pid, killImpl = process.kill) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    killImpl(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM means the process exists but belongs to someone else.
+    return Boolean(error && error.code === 'EPERM');
+  }
+}
+
+/**
+ * Cross-mode single-instance guard. Electron's own lock is scoped to
+ * the userData folder, so a portable copy (Pinloom-data) and an
+ * installed copy (profile) could otherwise run at the same time and
+ * fight over the global hotkeys. This small lock file lives in the
+ * OS temp folder — never in the profile — and records the owner pid
+ * and storage mode. A stale lock (dead pid) is taken over.
+ */
+function acquireInstanceLock({ lockPath, mode, pid = process.pid, fsImpl = fs, killImpl = process.kill }) {
+  fsImpl.mkdirSync(path.dirname(lockPath), { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = fsImpl.openSync(lockPath, 'wx');
+      try {
+        fsImpl.writeFileSync(fd, `${JSON.stringify({ pid, mode })}\n`, 'utf8');
+      } finally {
+        fsImpl.closeSync(fd);
+      }
+      let released = false;
+      return {
+        acquired: true,
+        lockPath,
+        release() {
+          if (released) return;
+          released = true;
+          try {
+            const raw = fsImpl.readFileSync(lockPath, 'utf8');
+            const owner = JSON.parse(raw);
+            if (owner && owner.pid === pid) fsImpl.rmSync(lockPath, { force: true });
+          } catch { /* already gone or replaced */ }
+        }
+      };
+    } catch (error) {
+      if (!error || error.code !== 'EEXIST') throw error;
+      let owner = null;
+      try {
+        owner = JSON.parse(fsImpl.readFileSync(lockPath, 'utf8'));
+      } catch { /* unreadable lock counts as stale */ }
+      if (owner && owner.pid !== pid && pidIsAlive(owner.pid, killImpl)) {
+        return { acquired: false, lockPath, owner, release() {} };
+      }
+      // Stale lock from a crashed/killed copy: take it over.
+      try { fsImpl.rmSync(lockPath, { force: true }); } catch { /* retry below */ }
+    }
+  }
+  return { acquired: false, lockPath, owner: null, release() {} };
 }
 
 function resolveLayout({ userDataDir, baseDir, defaultSaveDir, portableForced = false, markerExists = false }) {
@@ -92,6 +174,10 @@ module.exports = {
   MARKER_FILE,
   getPortableBaseDir,
   isForcedPortable,
+  portableAuxPaths,
+  defaultInstanceLockPath,
+  pidIsAlive,
+  acquireInstanceLock,
   resolveLayout,
   ensureWritableDir,
   getLinuxAutostartPath,
