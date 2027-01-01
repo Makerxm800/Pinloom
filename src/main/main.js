@@ -21,6 +21,7 @@ const {
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const os = require('node:os');
 
 const {
   APP_NAME,
@@ -28,6 +29,9 @@ const {
   MARKER_FILE,
   getPortableBaseDir,
   isForcedPortable,
+  portableAuxPaths,
+  defaultInstanceLockPath,
+  acquireInstanceLock,
   resolveLayout,
   ensureWritableDir,
   getLinuxAutostartPath,
@@ -41,8 +45,21 @@ const {
   EXTRA_HOTKEY_FIELDS,
   normalizeRegion,
   normalizeTheme,
-  normalizeCaptureDelay
+  normalizeCaptureDelay,
+  normalizeHistoryView,
+  normalizeCornerShape,
+  normalizeThemeStyle,
+  normalizeInterfaceSize
 } = require('./settings');
+const { normalizeScreenshotNameTemplate, screenshotFileName } = require('./filename');
+const { createTrayController } = require('./tray-controller');
+const {
+  readJsonIfExists,
+  mergeSettingsForSwitch,
+  mergePinSessions,
+  snapshotFiles,
+  restoreSnapshots
+} = require('./portable-switch');
 const { HistoryStore, mergeHistoryStores, makeHistoryId } = require('./history');
 const { describeCaptureError, describeHotkeyError } = require('./capture-errors');
 const { pickHotkeySuggestion } = require('./hotkey-suggestions');
@@ -209,9 +226,16 @@ function buildStorageContext() {
   if (requestedLayout.mode === 'portable') {
     try {
       ensureWritableDir(requestedLayout.dataDir);
-      // In portable mode all app data, including Chromium's local cache,
-      // stays in Pinloom-data beside the app.
-      app.setPath('userData', requestedLayout.dataDir);
+      // In portable mode all app data stays in Pinloom-data beside
+      // the app. Redirect every Chromium auxiliary folder too, not
+      // only userData, so session data, logs and crash dumps cannot
+      // drift into the user profile. This runs before the
+      // single-instance lock, so the lock also lives in Pinloom-data.
+      const auxPaths = portableAuxPaths(requestedLayout.dataDir);
+      for (const [name, dir] of Object.entries(auxPaths)) {
+        fs.mkdirSync(dir, { recursive: true });
+        app.setPath(name, dir);
+      }
     } catch (error) {
       portableFallback = error;
       layout = profileLayout;
@@ -222,8 +246,10 @@ function buildStorageContext() {
   return {
     layout,
     profileLayout,
+    requestedLayout,
     baseDir,
     markerPath,
+    markerExists,
     defaultSaveDir,
     portableForced,
     fallback: portableFallback
@@ -257,11 +283,6 @@ function runSafely(fn) {
   Promise.resolve()
     .then(fn)
     .catch((error) => console.error('[Pinloom] Unexpected error:', error));
-}
-
-function timestampForFile(date = new Date()) {
-  const pad = (value) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
 }
 
 function toBuffer(pngBase64) {
@@ -354,18 +375,66 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
   writeStdout(HELP_TEXT);
   app.exit(0);
 } else {
+  // Resolve storage BEFORE the single-instance lock: in portable
+  // mode userData (and therefore Electron's lock) must already point
+  // at Pinloom-data, or the lock would touch the user profile.
+  const storage = buildStorageContext();
   const gotSingleInstanceLock = app.requestSingleInstanceLock();
   if (!gotSingleInstanceLock) {
+    // Same storage mode already running: Electron forwards our argv
+    // to it via 'second-instance' and we exit.
     app.quit();
   } else {
-    main();
+    // Electron's lock is per userData folder, so a portable copy and
+    // an installed copy could still run together and fight over the
+    // global hotkeys. Guard that with a temp-folder lock (never in
+    // the profile). Same-mode relaunches never reach here.
+    let instanceLock = null;
+    try {
+      let userName = '';
+      try { userName = os.userInfo().username; } catch { /* temp lock still works */ }
+      instanceLock = acquireInstanceLock({
+        lockPath: defaultInstanceLockPath({ env: process.env, tmpDir: os.tmpdir(), userName }),
+        mode: storage.layout.mode
+      });
+    } catch (error) {
+      console.warn('[Pinloom] Could not create the single-instance guard:', error.message);
+    }
+    if (instanceLock && !instanceLock.acquired) {
+      const otherMode = instanceLock.owner && instanceLock.owner.mode === 'portable'
+        ? 'portable mode (Pinloom-data beside the app)'
+        : 'profile storage';
+      const message = `Pinloom is already running with ${otherMode}. Close that copy first, then start this one. Two copies cannot share the screenshot hotkeys.`;
+      writeStderr(`${message}\n`);
+      if (!process.argv.includes('--region')) {
+        try {
+          dialog.showErrorBox('Pinloom is already running', message);
+        } catch { /* no display yet */ }
+      }
+      app.exit(0);
+    } else {
+      if (instanceLock) {
+        app.on('will-quit', () => instanceLock.release());
+        process.on('exit', () => instanceLock.release());
+      }
+      main(storage);
+    }
   }
 }
 
-function main() {
-  const storage = buildStorageContext();
+function main(storage) {
+  // Stable Windows identity: without an AppUserModelID the tray icon in
+  // the ^ overflow area can lose its identity and glitch/disappear.
+  if (process.platform === 'win32') {
+    try { app.setAppUserModelId(APP_ID); } catch { /* older Windows */ }
+  }
 
-  let tray = null;
+  // Tray lifecycle is owned by the controller: created once, updated in
+  // place, off stays off, failures latch instead of retry-looping.
+  const trayController = createTrayController({
+    createTray: createTrayIcon,
+    onError: (error) => console.error('[Pinloom] Tray icon could not be created:', error.message)
+  });
   // ONE main window: History is the main UI and Settings is a popup
   // over it (gear button) — never a tab or a separate app window.
   // Capture overlays and pins stay separate.
@@ -441,12 +510,53 @@ function main() {
     return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
   }
 
+  // Outside frame/titlebar color per resolved mode + style. Mirrors the
+  // --frame-color values in app.css so frame and surface match.
+  const FRAME_COLORS = {
+    pinloom: { dark: '#0d1120', light: '#eef1f8' },
+    ocean: { dark: '#081820', light: '#e8f4f8' },
+    meadow: { dark: '#0c1a12', light: '#edf6ee' },
+    sunset: { dark: '#1d1210', light: '#fbf0e8' },
+    crimson: { dark: '#1c0d12', light: '#fbeef0' },
+    rose: { dark: '#1d1019', light: '#fbeef5' },
+    graphite: { dark: '#141518', light: '#f0f0f2' }
+  };
+
+  function themeStyle() {
+    return settingsStore ? normalizeThemeStyle(settingsStore.get().themeStyle) : 'pinloom';
+  }
+
+  function interfaceSize() {
+    return settingsStore ? normalizeInterfaceSize(settingsStore.get().interfaceSize) : 'normal';
+  }
+
+  function cornerShape() {
+    return settingsStore ? normalizeCornerShape(settingsStore.get().cornerShape) : 'rounded';
+  }
+
+  function frameColor() {
+    const resolved = resolvedTheme();
+    return FRAME_COLORS[themeStyle()][resolved];
+  }
+
   function applyThemePreference() {
     const preference = settingsStore ? normalizeTheme(settingsStore.get().theme) : 'device';
+    // nativeTheme drives the native caption/frame dark-light on
+    // Windows (DWM immersive dark) and macOS appearance; Device maps
+    // to system so it follows the OS live.
     nativeTheme.themeSource = preference === 'device' ? 'system' : preference;
     const resolved = resolvedTheme();
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.setBackgroundColor(resolved === 'light' ? '#eef1f8' : '#0a0d16');
+      mainWindow.setBackgroundColor(frameColor());
+      if (process.platform === 'win32' && typeof mainWindow.setTitleBarOverlay === 'function') {
+        try {
+          mainWindow.setTitleBarOverlay({
+            color: frameColor(),
+            symbolColor: resolved === 'light' ? '#17203a' : '#f2f5fb',
+            height: 40
+          });
+        } catch { /* overlay unsupported on this build */ }
+      }
     }
     return resolved;
   }
@@ -483,6 +593,7 @@ function main() {
       version: app.getVersion(),
       theme: {
         preference: normalizeTheme(settings.theme),
+        style: normalizeThemeStyle(settings.themeStyle),
         resolved: resolvedTheme()
       },
       platform: process.platform,
@@ -501,9 +612,23 @@ function main() {
         hidden: pinsHidden,
         anyClickThrough: anyPinClickThrough()
       },
+      tray: {
+        enabled: settings.showTrayIcon !== false,
+        active: Boolean(trayController.tray),
+        failed: trayController.failed
+      },
       portable: {
+        // enabled = portable storage is actually active right now.
+        // requestedEnabled = portable was asked for (marker/forced)
+        // even when the folder was not writable and we fell back.
         enabled: portableEnabled,
-        forced: portableEnabled && storage.portableForced,
+        requestedEnabled: storage.requestedLayout.mode === 'portable',
+        forced: Boolean(storage.portableForced),
+        forcedUnavailable: Boolean(storage.portableForced && storage.fallback),
+        markerExists: Boolean(storage.markerExists),
+        activeMode: storage.layout.mode,
+        activeDataDir: storage.layout.dataDir,
+        profileDataDir: storage.profileLayout.dataDir,
         markerPath: storage.markerPath,
         baseDir: storage.baseDir,
         dataDir: storage.layout.dataDir,
@@ -537,6 +662,9 @@ function main() {
 
   function afterSettingsChanged({ historyChanged = false } = {}) {
     hotkeySuggestionCache.clear();
+    // Safe to call on every change: the controller no-ops while the
+    // icon exists, and never recreates it while the toggle is off.
+    syncTrayIcon();
     updateTrayMenu();
     broadcastInfo();
     if (historyChanged) broadcastHistoryChanged();
@@ -546,26 +674,38 @@ function main() {
   // Tray and start on login
   // ---------------------------------------------------------------------------
 
-  function setupTray() {
-    const iconPath = path.join(ASSETS_DIR, process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png');
+  function trayIconPath() {
+    // assets/ ships inside the asar (electron-builder files), and
+    // nativeImage reads through the asar path in packaged builds.
+    return path.join(ASSETS_DIR, process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png');
+  }
+
+  function createTrayIcon() {
+    const iconPath = trayIconPath();
     const icon = nativeImage.createFromPath(iconPath);
     if (icon.isEmpty()) {
-      console.error(`[Pinloom] Tray icon is missing: ${iconPath}`);
-      return;
+      throw new Error(`Tray icon is missing: ${iconPath}`);
     }
     if (process.platform === 'darwin') icon.setTemplateImage(true);
-
-    tray = new Tray(icon);
-    tray.setToolTip(`${APP_NAME} — screenshot and screen-pin tool`);
-    tray.on('double-click', () => runSafely(showGalleryWindow));
+    const created = new Tray(icon);
+    created.setToolTip(`${APP_NAME} — screenshot and screen-pin tool`);
+    created.on('double-click', () => runSafely(showGalleryWindow));
     if (process.platform === 'win32') {
-      tray.on('click', () => runSafely(showGalleryWindow));
+      created.on('click', () => runSafely(showGalleryWindow));
     }
-    updateTrayMenu();
+    return created;
+  }
+
+  function syncTrayIcon() {
+    const enabled = !settingsStore || settingsStore.get().showTrayIcon !== false;
+    const result = trayController.sync(enabled);
+    if (result.created) updateTrayMenu();
+    return result;
   }
 
   function updateTrayMenu() {
-    if (!tray || tray.isDestroyed()) return;
+    const tray = trayController.tray;
+    if (!tray) return;
     const current = settingsStore.get();
     const takeScreenshot = () => runSafely(startCapture);
     const pasteAccel = extraHotkeys.paste.accelerator;
@@ -592,6 +732,7 @@ function main() {
         click: () => runSafely(closeAllPins)
       },
       { type: 'separator' },
+      { label: 'Pin an image…', click: () => runSafely(pinImageFromFileDialog) },
       { label: 'History', click: () => runSafely(showGalleryWindow) },
       { label: 'Settings', click: () => runSafely(showSettingsWindow) },
       { type: 'separator' },
@@ -626,7 +767,7 @@ function main() {
 
   async function applyStartOnLogin(enabled) {
     if (!app.isPackaged) {
-      return { ok: false, error: 'Start on login is available in installed builds.' };
+      return { ok: false, error: 'Start on login is available in packaged builds (installed or portable), not in development.' };
     }
     try {
       if (process.platform === 'linux') {
@@ -922,7 +1063,7 @@ function main() {
     const titleFormat = formatKey === 'jpg' ? 'JPEG' : formatKey.toUpperCase();
     const options = {
       title: `Save screenshot as ${titleFormat}`,
-      defaultPath: path.join(directory, suggestedName || `Pinloom-${timestampForFile()}.${spec.ext}`),
+      defaultPath: path.join(directory, suggestedName || screenshotFileName(current.screenshotNameTemplate, spec.ext)),
       filters: [{ name: spec.label, extensions: spec.extensions }]
     };
     const result = parent && !parent.isDestroyed()
@@ -973,7 +1114,22 @@ function main() {
       minHeight: Math.min(560, height),
       title: mainWindowTitle(),
       show: false,
-      backgroundColor: resolvedTheme() === 'light' ? '#eef1f8' : '#0a0d16',
+      // Frame follows theme: Windows gets a themed titlebar overlay
+      // (caption/border/symbols), macOS inset traffic lights over the
+      // themed surface, Linux keeps the native frame + nativeTheme.
+      ...(process.platform === 'win32'
+        ? {
+            titleBarStyle: 'hidden',
+            titleBarOverlay: {
+              color: frameColor(),
+              symbolColor: resolvedTheme() === 'light' ? '#17203a' : '#f2f5fb',
+              height: 40
+            }
+          }
+        : process.platform === 'darwin'
+          ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 14, y: 13 } }
+          : {}),
+      backgroundColor: frameColor(),
       autoHideMenuBar: true,
       icon: path.join(ASSETS_DIR, 'icon.png'),
       webPreferences: {
@@ -985,11 +1141,17 @@ function main() {
         spellcheck: false
       }
     });
-    // Closing the main window hides it to the tray; the app keeps running.
+    // Closing hides to the tray only while a tray icon actually
+    // exists. With the tray toggle off (or creation failed) closing
+    // quits like a normal app — Pinloom must never run invisible
+    // with no way back in.
     win.on('close', (event) => {
-      if (!isQuitting) {
+      if (isQuitting) return;
+      if (trayController.tray) {
         event.preventDefault();
         win.hide();
+      } else {
+        quitApp();
       }
     });
     win.on('closed', () => {
@@ -1188,7 +1350,7 @@ function main() {
     });
     win.setAlwaysOnTop(true, 'screen-saver');
     win.loadFile(path.join(RENDERER_DIR, 'countdown.html'), {
-      query: { seconds: String(seconds), theme: resolvedTheme() }
+      query: { seconds: String(seconds), theme: resolvedTheme(), style: themeStyle() }
     }).catch(() => {});
     return win;
   }
@@ -1361,7 +1523,7 @@ function main() {
         }
       });
       await Promise.race([
-        win.loadFile(path.join(RENDERER_DIR, 'overlay.html'), { query: { theme: resolvedTheme() } }),
+        win.loadFile(path.join(RENDERER_DIR, 'overlay.html'), { query: { theme: resolvedTheme(), corner: cornerShape(), style: themeStyle(), uiSize: interfaceSize() } }),
         delay(9000).then(() => {
           throw new Error('Capture overlay took too long to load.');
         })
@@ -1433,6 +1595,54 @@ function main() {
   function getOverlayForSender(session, sender) {
     if (!session || !sender) return null;
     return session.overlays.get(sender.id) || null;
+  }
+
+  // Brief shutter flash over the captured region after a successful
+  // copy/save/pin. Pure feedback: click-through, self-destroying, and
+  // only created after the image is already captured, so it can never
+  // appear inside a screenshot.
+  function flashCaptureRegion(overlay, selection) {
+    if (!settingsStore || settingsStore.get().captureFlash === false) return;
+    if (!overlay || !selection) return;
+    try {
+      const win = new BrowserWindow({
+        x: Math.round(overlay.displayBounds.x + selection.x),
+        y: Math.round(overlay.displayBounds.y + selection.y),
+        width: Math.max(2, Math.round(selection.width)),
+        height: Math.max(2, Math.round(selection.height)),
+        frame: false,
+        transparent: true,
+        resizable: false,
+        movable: false,
+        minimizable: false,
+        maximizable: false,
+        fullscreenable: false,
+        skipTaskbar: true,
+        alwaysOnTop: true,
+        hasShadow: false,
+        focusable: false,
+        show: false,
+        title: 'Pinloom capture flash',
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+          devTools: false,
+          spellcheck: false
+        }
+      });
+      win.setAlwaysOnTop(true, 'screen-saver');
+      win.setIgnoreMouseEvents(true);
+      win.loadFile(path.join(RENDERER_DIR, 'flash.html'), {
+        query: { corner: cornerShape() }
+      }).catch(() => {});
+      win.once('ready-to-show', () => {
+        if (!win.isDestroyed()) win.showInactive();
+      });
+      setTimeout(() => {
+        if (!win.isDestroyed()) win.destroy();
+      }, 520);
+    } catch { /* feedback only; never break a capture */ }
   }
 
   async function handleCaptureCommit(event, payload) {
@@ -1508,6 +1718,7 @@ function main() {
         warning = `The action finished, but the capture could not be saved to history: ${error.message}`;
       }
 
+      flashCaptureRegion(overlay, regionSelection);
       session.busy = false;
       scheduleCaptureClose(session, warning ? 2800 : 1500);
       const result = { ok: true };
@@ -1598,13 +1809,14 @@ function main() {
       ? thumbnailBoundsFor(bounds, targetDisplay.workArea)
       : bounds;
 
-    const transparentContent = content.kind === 'color' || content.kind === 'text' || content.kind === 'html';
-    const backgroundColor = transparentContent ? '#00000000' : '#10131c';
+    // Always transparent: rounded/soft corner shapes clip the pin for
+    // real instead of showing dark square corners behind the image.
+    const backgroundColor = '#00000000';
     const id = `pin-${++pinCounter}`;
     const win = new BrowserWindow({
       ...startBounds,
       frame: false,
-      transparent: transparentContent,
+      transparent: true,
       backgroundColor,
       resizable: true,
       movable: true,
@@ -1615,7 +1827,7 @@ function main() {
       skipTaskbar: true,
       acceptFirstMouse: true,
       show: false,
-      hasShadow: true,
+      hasShadow: cornerShape() === 'square',
       title: title || `Pinloom — Pin ${id}`,
       webPreferences: {
         preload: path.join(PRELOAD_DIR, 'pin.js'),
@@ -1707,7 +1919,7 @@ function main() {
       updateTrayMenu();
       broadcastInfo();
     });
-    win.loadFile(path.join(RENDERER_DIR, 'pin.html'), { query: { theme: resolvedTheme() } }).catch((error) => {
+    win.loadFile(path.join(RENDERER_DIR, 'pin.html'), { query: { theme: resolvedTheme(), corner: cornerShape(), style: themeStyle() } }).catch((error) => {
       console.error('[Pinloom] Could not load pin window:', error);
     });
     return pin;
@@ -1823,6 +2035,24 @@ function main() {
     createPinFromImage(image, { desired: null, source: 'clipboard' });
     addHistoryForImage(image, image.toPNG());
     return true;
+  }
+
+  async function pinImageFromFileDialog() {
+    const options = {
+      title: 'Pin an image',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }
+      ]
+    };
+    const result = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()
+      ? await dialog.showOpenDialog(mainWindow, options)
+      : await dialog.showOpenDialog(options);
+    if (result.canceled || !result.filePaths.length) return { ok: false, canceled: true };
+    if (!createPinFromFile(result.filePaths[0])) {
+      return { ok: false, error: 'That file could not be pinned. Choose a PNG, JPG, WebP, GIF or BMP image.' };
+    }
+    return { ok: true };
   }
 
   function createColorSwatchPin(parsed, rawLabel) {
@@ -1963,7 +2193,7 @@ function main() {
       groupLabel: PinGroups.groupLabel(pin.groupId),
       groupBadge: PinGroups.groupBadge(pin.groupId),
       groupCount: pin.groupId ? members.length : 0,
-      view: { thumbnail: Boolean(pin.thumbnail), clickThrough: Boolean(pin.clickThrough) }
+      view: pinView(pin)
     };
   }
 
@@ -1990,7 +2220,21 @@ function main() {
   // ---------------------------------------------------------------------------
 
   function pinView(pin) {
-    return { thumbnail: Boolean(pin && pin.thumbnail), clickThrough: Boolean(pin && pin.clickThrough) };
+    return {
+      thumbnail: Boolean(pin && pin.thumbnail),
+      clickThrough: Boolean(pin && pin.clickThrough),
+      cornerShape: cornerShape(),
+      theme: resolvedTheme(),
+      style: themeStyle()
+    };
+  }
+
+  function broadcastPinCornerShape() {
+    for (const pin of pins.values()) {
+      if (pin.closed || pin.win.isDestroyed()) continue;
+      try { pin.win.setHasShadow(cornerShape() === 'square'); } catch { /* optional */ }
+      sendPinView(pin);
+    }
   }
 
   function sendPinView(pin) {
@@ -2371,7 +2615,7 @@ function main() {
       const image = await grabRegionImage(region);
       const png = image.toPNG();
       const saveFolder = (settingsStore && settingsStore.get().saveFolder) || storage.layout.defaultSaveDir;
-      const target = outValue ? path.resolve(outValue) : path.join(saveFolder, `Pinloom-${timestampForFile()}.png`);
+      const target = outValue ? path.resolve(outValue) : path.join(saveFolder, screenshotFileName(settingsStore ? settingsStore.get().screenshotNameTemplate : undefined, 'png'));
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, png);
       if (settingsStore) {
@@ -2580,84 +2824,107 @@ function main() {
   // Portable mode switching
   // ---------------------------------------------------------------------------
 
-  function copyPinSessionDir(fromDataDir, toDataDir) {
-    try {
-      persistPinsNow();
-      const from = path.join(fromDataDir, 'pins');
-      const to = path.join(toDataDir, 'pins');
-      if (!fs.existsSync(from) || path.resolve(from) === path.resolve(to)) return;
-      fs.mkdirSync(to, { recursive: true });
-      for (const name of fs.readdirSync(from)) {
-        const source = path.join(from, name);
-        if (fs.statSync(source).isFile()) fs.copyFileSync(source, path.join(to, name));
-      }
-    } catch (error) {
-      console.warn('[Pinloom] Could not copy saved pins:', error.message);
-    }
-  }
-
   async function setPortableMode(enabled) {
     const want = Boolean(enabled);
     const currently = storage.layout.mode === 'portable';
+    if (storage.portableForced) {
+      // Forced by the portable build / --portable / env: the toggle
+      // cannot change it, including in the not-writable fallback.
+      if (want === currently && !storage.fallback) {
+        return { ok: true, restarting: false, info: getUiInfo() };
+      }
+      return {
+        ok: false,
+        error: storage.fallback
+          ? 'This portable copy could not write beside the app, so it is using the profile folder for now. Move Pinloom to a writable folder and restart it. Portable mode cannot be turned off here.'
+          : 'Portable mode is set by this build or a command-line option. It cannot be changed here.'
+      };
+    }
     if (want === currently) {
-      // Fallback state: marker exists but folder unwritable, so we run in
-      // profile mode. Turning portable "off" must still remove the marker
-      // or the warning repeats on every launch with no way out.
+      // Marker fallback: portable was requested but the folder was
+      // not writable, so we run in profile mode. Turning portable
+      // "off" must still remove the marker or the warning repeats
+      // on every launch with no way out.
       if (!want && storage.fallback) {
         try { fs.rmSync(path.join(storage.baseDir, MARKER_FILE), { force: true }); } catch { /* ignore */ }
         storage.fallback = null;
+        storage.markerExists = false;
+        storage.requestedLayout = storage.profileLayout;
         afterSettingsChanged();
       }
       return { ok: true, restarting: false, info: getUiInfo() };
     }
-    if (storage.portableForced) {
-      return { ok: false, error: 'Portable mode is set by this build or a command-line option. It cannot be changed here.' };
-    }
 
     const profileLayout = storage.profileLayout;
     const markerPath = path.join(storage.baseDir, MARKER_FILE);
+    const destinationLayout = want
+      ? resolveLayout({
+        userDataDir: profileLayout.dataDir,
+        baseDir: storage.baseDir,
+        defaultSaveDir: profileLayout.defaultSaveDir,
+        portableForced: true,
+        markerExists: true
+      })
+      : profileLayout;
+
+    // Snapshot the destination before touching it. If anything
+    // fails, the destination settings/history/pins go back exactly
+    // as they were and the marker never changes: no silent loss,
+    // no half-switched state.
+    let snapshots = [];
     try {
-      if (want) {
-        const portableLayout = resolveLayout({
-          userDataDir: profileLayout.dataDir,
-          baseDir: storage.baseDir,
-          defaultSaveDir: profileLayout.defaultSaveDir,
-          portableForced: true,
-          markerExists: true
-        });
-        ensureWritableDir(portableLayout.dataDir);
+      persistPinsNow();
+      ensureWritableDir(destinationLayout.dataDir);
+      snapshots = snapshotFiles([
+        destinationLayout.settingsFile,
+        destinationLayout.historyIndex,
+        path.join(destinationLayout.dataDir, 'pins', 'state.json'),
+        markerPath
+      ]);
 
-        // Copy current settings and any history entries into portable storage.
-        const portableSettings = new SettingsStore({ filePath: portableLayout.settingsFile });
-        portableSettings.save(settingsStore.get());
-        const portableHistory = new HistoryStore(layoutForHistory(portableLayout));
-        portableHistory.init();
-        mergeHistoryStores(historyStore, portableHistory);
-        copyPinSessionDir(storage.layout.dataDir, portableLayout.dataDir);
+      // Destination settings win key-by-key; a save folder pointing
+      // outside the destination is reset with a note (see
+      // portable-switch.js).
+      const destinationRaw = readJsonIfExists(destinationLayout.settingsFile).value;
+      const { settings: mergedSettings, notes } = mergeSettingsForSwitch({
+        current: settingsStore.get(),
+        destinationRaw,
+        destinationDataDir: destinationLayout.dataDir,
+        destinationMode: destinationLayout.mode
+      });
+      const destinationSettings = new SettingsStore({ filePath: destinationLayout.settingsFile });
+      destinationSettings.load();
+      destinationSettings.save(mergedSettings);
 
-        fs.writeFileSync(markerPath, 'Pinloom portable mode\n', 'utf8');
-      } else {
-        ensureWritableDir(profileLayout.dataDir);
-        const profileSettings = new SettingsStore({ filePath: profileLayout.settingsFile });
-        profileSettings.save(settingsStore.get());
-        const profileHistory = new HistoryStore(layoutForHistory(profileLayout));
-        profileHistory.init();
-        mergeHistoryStores(historyStore, profileHistory);
-        copyPinSessionDir(storage.layout.dataDir, profileLayout.dataDir);
+      const destinationHistory = new HistoryStore(layoutForHistory(destinationLayout));
+      destinationHistory.init();
+      mergeHistoryStores(historyStore, destinationHistory, { strict: true });
 
-        fs.rmSync(markerPath, { force: true });
-      }
+      // Throws on any pin copy failure: switch stops here.
+      mergePinSessions(storage.layout.dataDir, destinationLayout.dataDir);
+
+      // Marker changes LAST, only after every copy succeeded.
+      if (want) fs.writeFileSync(markerPath, 'Pinloom portable mode\n', 'utf8');
+      else fs.rmSync(markerPath, { force: true });
+
+      if (notes.length) console.warn(`[Pinloom] Portable mode switch: ${notes.join(' ')}`);
+      persistPinsNow();
+      setTimeout(() => {
+        app.relaunch();
+        app.exit(0);
+      }, 650);
+      return { ok: true, restarting: true, notes };
     } catch (error) {
+      const rollbackErrors = restoreSnapshots(snapshots);
       console.error('[Pinloom] Portable mode switch failed:', error);
-      return { ok: false, error: `Could not switch portable mode: ${error.message}` };
+      if (rollbackErrors.length) {
+        console.error('[Pinloom] Portable mode switch rollback problems:', rollbackErrors.join('; '));
+      }
+      return {
+        ok: false,
+        error: `Could not switch portable mode, so nothing was changed: ${error.message}`
+      };
     }
-
-    persistPinsNow();
-    setTimeout(() => {
-      app.relaunch();
-      app.exit(0);
-    }, 650);
-    return { ok: true, restarting: true };
   }
 
   // ---------------------------------------------------------------------------
@@ -2670,6 +2937,13 @@ function main() {
     if (!ready) return Promise.resolve({ ok: false, error: 'Download an update first.' });
     if (!fs.existsSync(ready.filePath)) {
       return Promise.resolve({ ok: false, error: 'The update file was moved or deleted. Download it again.' });
+    }
+    const runningPortable = storage.portableForced || storage.markerExists || storage.layout.mode === 'portable';
+    if (runningPortable && ready.installKind === 'windows-installer') {
+      return Promise.resolve({
+        ok: false,
+        error: 'This is a portable copy, so Pinloom will not run the Setup installer over it. Download the portable update from the releases page instead.'
+      });
     }
 
     // Re-launch into the downloaded build. Used for AppImage and for the
@@ -2763,6 +3037,7 @@ function main() {
         displayBounds: overlay.displayBounds,
         imageDataUrl: overlay.imageDataUrl,
         historyCount: captureSession.historyIds.length,
+        cornerShape: cornerShape(),
         isFallbackSource: captureSession.overlays.size === 1 && overlay.displayId === captureSession.focusDisplayId
       };
     });
@@ -2856,8 +3131,7 @@ function main() {
       try {
         const png = readHistoryFile(id, 'image');
         const savedPath = await saveImageWithDialog(png, {
-          parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
-          suggestedName: `Pinloom-${String(id).slice(0, 15)}.png`
+          parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
         });
         if (!savedPath) return { ok: false, canceled: true };
         return { ok: true, path: savedPath };
@@ -2897,6 +3171,17 @@ function main() {
         return { ok: false, error: `Could not show the file: ${error.message}` };
       }
     });
+    ipcMain.handle('history:open', async (_event, id) => {
+      try {
+        const file = historyStore.imagePath(id);
+        if (!fs.existsSync(file)) return { ok: false, error: 'That capture file is missing.' };
+        const error = await shell.openPath(file);
+        return error ? { ok: false, error } : { ok: true };
+      } catch (error) {
+        return { ok: false, error: `Could not open this capture: ${error.message}` };
+      }
+    });
+    ipcMain.handle('history:pin-from-file', () => pinImageFromFileDialog());
     ipcMain.handle('history:clear', () => {
       try {
         if (!historyStore) throw new Error('History is not available.');
@@ -2976,6 +3261,90 @@ function main() {
         return { ok: true, info: getUiInfo() };
       } catch (error) {
         return { ok: false, error: `Could not save the capture delay: ${error.message}`, info: getUiInfo() };
+      }
+    });
+    ipcMain.handle('settings:set-tray-icon', (_event, enabled) => {
+      try {
+        settingsStore.save({ showTrayIcon: Boolean(enabled) });
+        // Controller applies it exactly once: off destroys and latches,
+        // on creates a single icon. Nothing else recreates it.
+        syncTrayIcon();
+        afterSettingsChanged();
+        return { ok: true, info: getUiInfo() };
+      } catch (error) {
+        return { ok: false, error: `Could not save the tray setting: ${error.message}`, info: getUiInfo() };
+      }
+    });
+    ipcMain.handle('settings:set-history-view', (_event, view) => {
+      try {
+        settingsStore.save({ historyView: normalizeHistoryView(view) });
+        afterSettingsChanged();
+        return { ok: true, info: getUiInfo() };
+      } catch (error) {
+        return { ok: false, error: `Could not save the view: ${error.message}`, info: getUiInfo() };
+      }
+    });
+    ipcMain.handle('settings:set-corner-shape', (_event, shape) => {
+      try {
+        settingsStore.save({ cornerShape: normalizeCornerShape(shape) });
+        broadcastPinCornerShape();
+        afterSettingsChanged();
+        return { ok: true, info: getUiInfo() };
+      } catch (error) {
+        return { ok: false, error: `Could not save the corner shape: ${error.message}`, info: getUiInfo() };
+      }
+    });
+    ipcMain.handle('settings:set-capture-flash', (_event, enabled) => {
+      try {
+        settingsStore.save({ captureFlash: Boolean(enabled) });
+        afterSettingsChanged();
+        return { ok: true, info: getUiInfo() };
+      } catch (error) {
+        return { ok: false, error: `Could not save the flash setting: ${error.message}`, info: getUiInfo() };
+      }
+    });
+    ipcMain.handle('settings:set-theme-style', (_event, style) => {
+      try {
+        settingsStore.save({ themeStyle: normalizeThemeStyle(style) });
+        applyThemePreference();
+        afterSettingsChanged();
+        return { ok: true, info: getUiInfo() };
+      } catch (error) {
+        return { ok: false, error: `Could not save the style: ${error.message}`, info: getUiInfo() };
+      }
+    });
+    ipcMain.handle('settings:set-screenshot-name', (_event, template) => {
+      try {
+        settingsStore.save({ screenshotNameTemplate: normalizeScreenshotNameTemplate(template) });
+        afterSettingsChanged();
+        return { ok: true, info: getUiInfo() };
+      } catch (error) {
+        return { ok: false, error: `Could not save the screenshot name: ${error.message}`, info: getUiInfo() };
+      }
+    });
+    ipcMain.handle('settings:set-interface-size', (_event, size) => {
+      try {
+        settingsStore.save({ interfaceSize: normalizeInterfaceSize(size) });
+        afterSettingsChanged();
+        return { ok: true, info: getUiInfo() };
+      } catch (error) {
+        return { ok: false, error: `Could not save the interface size: ${error.message}`, info: getUiInfo() };
+      }
+    });
+    // Info popup links: exact allowlist only, never arbitrary URLs.
+    ipcMain.handle('ui:open-external', async (_event, key) => {
+      const urls = {
+        github: 'https://github.com/Makerxm800/Pinloom',
+        releases: RELEASES_PAGE_URL,
+        latest: `${RELEASES_PAGE_URL}/latest`
+      };
+      const url = urls[key];
+      if (!url) return { ok: false, error: 'Unknown link.' };
+      try {
+        await shell.openExternal(url);
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, error: `Could not open the link: ${error.message}` };
       }
     });
     ipcMain.handle('settings:open-save-folder', async () => {
@@ -3176,6 +3545,15 @@ function main() {
     settingsStore = new SettingsStore({ filePath: storage.layout.settingsFile });
     const currentSettings = settingsStore.load();
 
+    // Refresh the login entry on every start when it is enabled, so
+    // moving a portable exe/AppImage does not leave start-on-login
+    // pointing at the old location while Settings says it is on.
+    if (currentSettings.startOnLogin && app.isPackaged) {
+      applyStartOnLogin(true).then((result) => {
+        if (!result.ok) console.warn(`[Pinloom] Start on login could not be refreshed: ${result.error}`);
+      }).catch((error) => console.warn('[Pinloom] Start on login refresh failed:', error.message));
+    }
+
     historyStore = new HistoryStore(layoutForHistory(storage.layout));
     try {
       historyStore.init();
@@ -3202,7 +3580,16 @@ function main() {
       currentVersion: app.getVersion(),
       platform: process.platform,
       arch: process.arch,
-      portable: process.platform === 'win32' && Boolean(process.env.PORTABLE_EXECUTABLE_FILE || process.env.PORTABLE_EXECUTABLE_DIR),
+      // Any portable signal counts: portable exe, --portable, env,
+      // or the portable.txt marker. A portable copy only ever gets
+      // the Portable update asset, never the Setup installer.
+      portable: process.platform === 'win32' && Boolean(
+        storage.portableForced
+        || storage.markerExists
+        || storage.layout.mode === 'portable'
+        || process.env.PORTABLE_EXECUTABLE_FILE
+        || process.env.PORTABLE_EXECUTABLE_DIR
+      ),
       appImage: process.platform === 'linux' && Boolean(process.env.APPIMAGE),
       updatesDir: path.join(storage.layout.dataDir, 'updates'),
       fetchImpl: (...args) => fetch(...args),
@@ -3221,9 +3608,9 @@ function main() {
     });
 
     registerIpc();
-    setupTray();
-    if (!tray && !runningCli && !STARTUP_FLAGS.has('--screenshot') && !STARTUP_FLAGS.has('--paste')) {
-      // No tray (icon missing): never run invisible with no way in.
+    syncTrayIcon();
+    if (!trayController.tray && !runningCli && !STARTUP_FLAGS.has('--screenshot') && !STARTUP_FLAGS.has('--paste')) {
+      // Tray off or creation failed: never run invisible with no way in.
       showGalleryWindow();
     }
 
@@ -3298,7 +3685,7 @@ function main() {
       try { recognition.dispose(); } catch { /* ignore */ }
       recognition = null;
     }
-    if (tray && !tray.isDestroyed()) tray.destroy();
+    trayController.destroy();
   });
 
   process.on('uncaughtException', (error) => {

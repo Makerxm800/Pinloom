@@ -1,0 +1,127 @@
+/* Pinloom official styles. Loaded after each surface's own CSS in the
+   main window, capture overlay, pins and countdown, so one style
+   repaints EVERYTHING: surfaces, borders, accents, panels and frame.
+   Dark and Light variants are both defined; no pale-on-pale. */
+
+:root { --frame-color: #0d1120; }
+html[data-theme="light"] { --frame-color: #eef1f8; }
+
+/* ---------- Ocean ---------- */
+html[data-style="ocean"] {
+  --bg: #07141c; --frame-color: #081820;
+  --sidebar-bg: rgba(8, 24, 32, 0.78);
+  --surface: #0c1f2a; --surface-2: #102936; --surface-3: #163444;
+  --border: #1d4356; --border-strong: #2a5a72;
+  --accent: #22b8e6; --accent-2: #2dd4bf; --accent-strong: #6fd8f5;
+  --accent-grad: linear-gradient(135deg, #22b8e6, #2dd4bf);
+  --panel: rgba(8, 24, 32, 0.95); --line: rgba(111, 216, 245, 0.22);
+}
+html[data-style="ocean"][data-theme="light"] {
+  --bg: #e8f4f8; --frame-color: #e8f4f8;
+  --sidebar-bg: rgba(255, 255, 255, 0.72);
+  --surface: #ffffff; --surface-2: #eef7fa; --surface-3: #dceef5;
+  --border: #b9d9e6; --border-strong: #8fc3d8;
+  --accent: #0284c7; --accent-2: #0d9488; --accent-strong: #0369a1;
+  --accent-grad: linear-gradient(135deg, #0284c7, #0d9488);
+  --panel: rgba(255, 255, 255, 0.97); --line: rgba(2, 132, 199, 0.25);
+}
+
+/* ---------- Meadow ---------- */
+html[data-style="meadow"] {
+  --bg: #0a1710; --frame-color: #0c1a12;
+  --sidebar-bg: rgba(12, 26, 18, 0.78);
+  --surface: #10241a; --surface-2: #152e21; --surface-3: #1c3b2b;
+  --border: #26503a; --border-strong: #356b4f;
+  --accent: #34d399; --accent-2: #a3e635; --accent-strong: #6ee7b7;
+  --accent-grad: linear-gradient(135deg, #10b981, #84cc16);
+  --panel: rgba(12, 26, 18, 0.95); --line: rgba(110, 231, 183, 0.22);
+}
+html[data-style="meadow"][data-theme="light"] {
+  --bg: #edf6ee; --frame-color: #edf6ee;
+  --sidebar-bg: rgba(255, 255, 255, 0.72);
+  --surface: #ffffff; --surface-2: #eff7f0; --surface-3: #ddefe1;
+  --border: #bcdcc4; --border-strong: #8fc49e;
+  --accent: #059669; --accent-2: #65a30d; --accent-strong: #047857;
+  --accent-grad: linear-gradient(135deg, #059669, #65a30d);
+  --panel: rgba(255, 255, 255, 0.97); --line: rgba(5, 150, 105, 0.25);
+}
+
+/* ---------- Sunset ---------- */
+html[data-style="sunset"] {
+  --bg: #1a100d; --frame-color: #1d1210;
+  --sidebar-bg: rgba(29, 18, 16, 0.78);
+  --surface: #281916; --surface-2: #33201c; --surface-3: #422924;
+  --border: #5c3830; --border-strong: #7a4a3e;
+  --accent: #fb923c; --accent-2: #f43f5e; --accent-strong: #fdba74;
+  --accent-grad: linear-gradient(135deg, #f59e0b, #f43f5e);
+  --panel: rgba(29, 18, 16, 0.95); --line: rgba(253, 186, 116, 0.24);
+}
+html[data-style="sunset"][data-theme="light"] {
+  --bg: #fbf0e8; --frame-color: #fbf0e8;
+  --sidebar-bg: rgba(255, 255, 255, 0.74);
+  --surface: #ffffff; --surface-2: #fdf3ec; --surface-3: #fbe4d5;
+  --border: #f0cfb8; --border-strong: #e2ab84;
+  --accent: #ea580c; --accent-2: #e11d48; --accent-strong: #c2410c;
+  --accent-grad: linear-gradient(135deg, #ea580c, #e11d48);
+  --panel: rgba(255, 255, 255, 0.97); --line: rgba(234, 88, 12, 0.26);
+}
+
+/* ---------- Crimson ---------- */
+html[data-style="crimson"] {
+  --bg: #190a0f; --frame-color: #1c0d12;
+  --sidebar-bg: rgba(28, 13, 18, 0.8);
+  --surface: #27121a; --surface-2: #321823; --surface-3: #401f2d;
+  --border: #5c2a3c; --border-strong: #7d3a50;
+  --accent: #f43f5e; --accent-2: #e11d48; --accent-strong: #fb7185;
+  --accent-grad: linear-gradient(135deg, #f43f5e, #be123c);
+  --panel: rgba(28, 13, 18, 0.95); --line: rgba(251, 113, 133, 0.24);
+}
+html[data-style="crimson"][data-theme="light"] {
+  --bg: #fbeef0; --frame-color: #fbeef0;
+  --sidebar-bg: rgba(255, 255, 255, 0.74);
+  --surface: #ffffff; --surface-2: #fdf0f2; --surface-3: #fbdde2;
+  --border: #f0c3cc; --border-strong: #e093a4;
+  --accent: #e11d48; --accent-2: #be123c; --accent-strong: #9f1239;
+  --accent-grad: linear-gradient(135deg, #e11d48, #9f1239);
+  --panel: rgba(255, 255, 255, 0.97); --line: rgba(225, 29, 72, 0.26);
+}
+
+/* ---------- Rose ---------- */
+html[data-style="rose"] {
+  --bg: #1a0e17; --frame-color: #1d1019;
+  --sidebar-bg: rgba(29, 16, 25, 0.8);
+  --surface: #281623; --surface-2: #331d2e; --surface-3: #42253c;
+  --border: #5c3553; --border-strong: #7a476e;
+  --accent: #ec4899; --accent-2: #a855f7; --accent-strong: #f9a8d4;
+  --accent-grad: linear-gradient(135deg, #ec4899, #a855f7);
+  --panel: rgba(29, 16, 25, 0.95); --line: rgba(249, 168, 212, 0.24);
+}
+html[data-style="rose"][data-theme="light"] {
+  --bg: #fbeef5; --frame-color: #fbeef5;
+  --sidebar-bg: rgba(255, 255, 255, 0.74);
+  --surface: #ffffff; --surface-2: #fdf0f6; --surface-3: #fbdfee;
+  --border: #f0c6dc; --border-strong: #e29ac0;
+  --accent: #db2777; --accent-2: #9333ea; --accent-strong: #be185d;
+  --accent-grad: linear-gradient(135deg, #db2777, #9333ea);
+  --panel: rgba(255, 255, 255, 0.97); --line: rgba(219, 39, 119, 0.26);
+}
+
+/* ---------- Graphite ---------- */
+html[data-style="graphite"] {
+  --bg: #111214; --frame-color: #141518;
+  --sidebar-bg: rgba(20, 21, 24, 0.82);
+  --surface: #1b1c1f; --surface-2: #222328; --surface-3: #2b2c31;
+  --border: #38393f; --border-strong: #4c4d54;
+  --accent: #a1a1aa; --accent-2: #71717a; --accent-strong: #d4d4d8;
+  --accent-grad: linear-gradient(135deg, #52525b, #27272a);
+  --panel: rgba(20, 21, 24, 0.96); --line: rgba(212, 212, 216, 0.2);
+}
+html[data-style="graphite"][data-theme="light"] {
+  --bg: #f0f0f2; --frame-color: #f0f0f2;
+  --sidebar-bg: rgba(255, 255, 255, 0.76);
+  --surface: #ffffff; --surface-2: #f4f4f5; --surface-3: #e4e4e7;
+  --border: #d4d4d8; --border-strong: #a1a1aa;
+  --accent: #3f3f46; --accent-2: #18181b; --accent-strong: #27272a;
+  --accent-grad: linear-gradient(135deg, #3f3f46, #18181b);
+  --panel: rgba(255, 255, 255, 0.97); --line: rgba(63, 63, 70, 0.24);
+}

@@ -116,9 +116,14 @@ function pickAsset(assets, { platform = process.platform, arch = process.arch, p
     } else {
       const setupPattern = /^Pinloom-Setup-\d+\.\d+\.\d+-x64\.exe$/i;
       const portablePattern = /^Pinloom-Portable-\d+\.\d+\.\d+-x64\.exe$/i;
-      asset = portable ? (pick(portablePattern) || pick(setupPattern)) : (pick(setupPattern) || pick(portablePattern));
-      if (asset) installKind = /Portable/i.test(asset.name) ? 'portable-relaunch' : 'windows-installer';
-      else reason = `The release has no Windows x64 installer or portable exe. ${pageHint}`;
+      // Match the update to how this copy runs, with no silent
+      // cross-over: a portable copy is never converted into an
+      // installed copy by the Setup installer, and an installed copy
+      // is never swapped for the portable exe.
+      asset = portable ? pick(portablePattern) : pick(setupPattern);
+      if (asset) installKind = portable ? 'portable-relaunch' : 'windows-installer';
+      else if (portable) reason = `This is a portable copy, and the release has no Windows x64 portable exe, so Pinloom will not install the Setup build over it. ${pageHint}`;
+      else reason = `The release has no Windows x64 installer for this installed copy. ${pageHint}`;
     }
   } else if (platform === 'darwin') {
     if (arch !== 'arm64' && arch !== 'x64') {

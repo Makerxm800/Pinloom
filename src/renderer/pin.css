@@ -1,6 +1,8 @@
 :root {
   color-scheme: dark;
   --accent: #5b8cff;
+  --accent-2: #8b5cf6;
+  --accent-grad: linear-gradient(135deg, #5b8cff, #8b5cf6);
   --accent-strong: #86abff;
   --ink: #f2f5fb;
   font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -859,7 +861,7 @@ input {
 .pin-toolbar input[type="range"]::-webkit-slider-runnable-track {
   height: 5px;
   border-radius: 999px;
-  background: linear-gradient(90deg, #5b8cff, #8b5cf6);
+  background: linear-gradient(90deg, var(--accent), var(--accent-2, #8b5cf6));
 }
 .pin-toolbar input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
@@ -876,7 +878,7 @@ input {
 .pin-toolbar input[type="range"]::-moz-range-track {
   height: 5px;
   border-radius: 999px;
-  background: linear-gradient(90deg, #5b8cff, #8b5cf6);
+  background: linear-gradient(90deg, var(--accent), var(--accent-2, #8b5cf6));
 }
 .pin-toolbar input[type="range"]::-moz-range-thumb {
   width: 12px;
@@ -921,3 +923,17 @@ html[data-theme="light"] {
   .pin-toolbar input[type="range"] { width: 34px; }
   .pin-group-panel, .pin-result-panel { top: 38px; max-height: calc(100% - 44px); }
 }
+
+/* Corner shape: pins clip to Rounded (default) / Soft / Square.
+   Window is transparent, so corners are truly cut out. */
+html, body { background: transparent; }
+.pin { border-radius: 16px; background: #10131c; }
+html[data-corner="soft"] .pin { border-radius: 8px; }
+html[data-corner="square"] .pin { border-radius: 0; }
+.pin::after {
+  content: "";
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  border-color: var(--line, rgba(255,255,255,0.18));
+}
+html[data-theme="light"] .pin { background: #ffffff; }

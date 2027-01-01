@@ -197,7 +197,7 @@ class HistoryStore {
  * Copy entries that exist in source but not in target. Existing target entries
  * win, so this is safe to call when switching portable mode in either direction.
  */
-function mergeHistoryStores(source, target) {
+function mergeHistoryStores(source, target, { strict = false } = {}) {
   let copied = 0;
   const sourceEntries = source.list().reverse(); // oldest first
   for (const entry of sourceEntries) {
@@ -207,13 +207,17 @@ function mergeHistoryStores(source, target) {
     try {
       png = source.fs.readFileSync(source.imagePath(entry.id));
       thumbJpeg = source.fs.readFileSync(source.thumbPath(entry.id));
-    } catch {
+    } catch (error) {
+      // In strict mode (portable mode switch) a missing source image
+      // stops the switch instead of silently dropping the capture.
+      if (strict) throw new Error(`History capture ${entry.id} could not be copied: ${error.message}`);
       continue; // source image is missing; skip it
     }
     try {
       target.add({ ...entry, png, thumbJpeg });
       copied += 1;
     } catch (error) {
+      if (strict) throw new Error(`History capture ${entry.id} could not be copied: ${error.message}`);
       console.warn(`[Pinloom] Could not merge history entry ${entry.id}: ${error.message}`);
     }
   }

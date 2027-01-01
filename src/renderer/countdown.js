@@ -2,6 +2,7 @@
   'use strict';
   const params = new URLSearchParams(window.location.search);
   document.documentElement.dataset.theme = params.get('theme') === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.style = params.get('style') || 'pinloom';
   const initial = Math.max(1, Number(params.get('seconds')) || 3);
   const countEl = document.getElementById('count');
   const countTextEl = document.getElementById('countText');

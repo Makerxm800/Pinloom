@@ -25,7 +25,14 @@ const BASE = {
   startOnLogin: false,
   restorePins: true,
   theme: 'device',
+  themeStyle: 'pinloom',
   captureDelay: 0,
+  showTrayIcon: true,
+  historyView: 'grid',
+  cornerShape: 'rounded',
+  captureFlash: true,
+  screenshotNameTemplate: 'Pinloom screenshot {date} {time}',
+  interfaceSize: 'normal',
   lastRegion: null
 };
 
@@ -86,7 +93,14 @@ test('normalizeSettings repairs bad values and drops unknown fields', () => {
     startOnLogin: true,
     restorePins: false,
     theme: 'device',
+    themeStyle: 'pinloom',
     captureDelay: 0,
+    showTrayIcon: true,
+    historyView: 'grid',
+    cornerShape: 'rounded',
+    captureFlash: true,
+    screenshotNameTemplate: 'Pinloom screenshot {date} {time}',
+    interfaceSize: 'normal',
     lastRegion: { x: 5, y: 6, width: 70, height: 80 }
   });
 

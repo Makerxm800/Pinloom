@@ -25,10 +25,10 @@ jobs:
     name: Unit tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm test
@@ -69,14 +69,14 @@ jobs:
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: ${{ matrix.command }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.paths }}
@@ -93,7 +93,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Read package version
         id: version
@@ -107,30 +107,47 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: pinloom-*
           path: release-assets
           merge-multiple: true
 
-      - name: List release files
-        run: find release-assets -maxdepth 1 -type f -printf '%f\n' | sort
+      - name: List and verify release files
+        run: |
+          find release-assets -maxdepth 1 -type f -printf '%f\n' | sort
+          count=$(find release-assets -maxdepth 1 -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.tar.gz' \) | wc -l)
+          echo "Release downloads: $count (expected 6)"
+          test "$count" -eq 6
 
       - name: Publish GitHub Release (stable)
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ steps.version.outputs.version }}
           target_commitish: ${{ github.sha }}
           name: Pinloom v${{ steps.version.outputs.version }}
           body: |
-            Stable release of Pinloom ${{ steps.version.outputs.version }}.
+            ## What's new in Pinloom 2.2.0
+
+            - Tray icon fixed and under your control: new "Show tray icon" setting — off means off, it never comes back on its own.
+            - Official styles Ocean, Meadow, Sunset, Crimson, Rose and Graphite (NEW) under Style · Optional, repainting the whole app — capture overlay, pins, borders and frame included. Dark / Light / Device in Settings, Device follows your system.
+            - Light mode fixed: Take screenshot and every control stay clearly visible.
+            - History Grid/List view toggle, smooth sliding tabs and animated buttons.
+            - Rounded corners by default for pins and the selection frame (Soft/Square in Settings).
+            - Screenshots save as "Pinloom screenshot {date} {time}.png" by default, changeable in Settings.
+            - New Info page with all Pinloom info, privacy details and only the latest update.
+            - Interface size Compact / Normal / Large, normal-size toggles with icons.
+            - Pin an image from a file, screenshot flash feedback, double-click a capture to open it.
+            - Portable mode fixed: all data in Pinloom-data, portable updates stay portable, switching modes cannot silently lose data.
+            - No telemetry, no data collection, no account. Everything stays on your computer.
+
+            ## Downloads
 
             - Windows: installer and portable exe (x64)
             - macOS: disk image (Intel x64 and Apple Silicon arm64)
             - Linux: AppImage and tar.gz (x64)
 
-            These builds are unsigned. See the README for first-launch notes.
-            Pinloom's built-in updater points to this stable release.
+            These builds are unsigned, so Windows SmartScreen or macOS Gatekeeper may ask for confirmation the first time. See the README for first-launch notes.
           draft: false
           prerelease: false
           generate_release_notes: false

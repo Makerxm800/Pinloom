@@ -1,5 +1,7 @@
 :root {
   --accent: #5b8cff;
+  --accent-2: #8b5cf6;
+  --accent-grad: linear-gradient(135deg, #5b8cff, #8b5cf6);
   --accent-strong: #7da5ff;
   --ink: #f2f5fb;
   --muted: #a7b2c8;
@@ -783,7 +785,7 @@ input[type="range"]:disabled {
   bottom: calc(100% + 6px);
   padding: 2px 7px;
   border-radius: 6px;
-  background: linear-gradient(180deg, #7ba5ff, #5b8cff);
+  background: linear-gradient(180deg, var(--accent-strong), var(--accent));
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
   color: #071021;
   font-size: 10px;
@@ -1519,7 +1521,7 @@ input[type="range"]:disabled {
   position: absolute;
   width: 13px;
   height: 13px;
-  border: 2px solid #5b8cff;
+  border: 2px solid var(--accent);
   border-radius: 4px;
   background: #fff;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
@@ -1550,7 +1552,7 @@ input[type="range"]:disabled {
 .size-control input[type="range"]::-webkit-slider-runnable-track {
   height: 5px;
   border-radius: 999px;
-  background: linear-gradient(90deg, #5b8cff, #8b5cf6);
+  background: linear-gradient(90deg, var(--accent), var(--accent-2, #8b5cf6));
 }
 
 .size-control input[type="range"]::-webkit-slider-thumb {
@@ -1574,7 +1576,7 @@ input[type="range"]:disabled {
 .size-control input[type="range"]::-moz-range-track {
   height: 5px;
   border-radius: 999px;
-  background: linear-gradient(90deg, #5b8cff, #8b5cf6);
+  background: linear-gradient(90deg, var(--accent), var(--accent-2, #8b5cf6));
 }
 
 .size-control input[type="range"]::-moz-range-thumb {
@@ -1709,3 +1711,35 @@ html[data-theme="light"] {
 }
 
 .overlay, .pick-hud, .refine-hud, .frame-nav { touch-action: none; }
+
+/* Corner shape on selection frame + snap box; style accent ring. */
+.cutout { border-radius: 16px; }
+html[data-corner="soft"] .cutout { border-radius: 8px; }
+html[data-corner="square"] .cutout { border-radius: 0; }
+.cutout.is-editing {
+  box-shadow: 0 0 0 1px rgba(0,0,0,0.65),
+    0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent),
+    0 20px 60px rgba(0,0,0,0.5);
+}
+.snap-box { border-radius: 12px; border-color: var(--accent); }
+html[data-corner="soft"] .snap-box { border-radius: 6px; }
+html[data-corner="square"] .snap-box { border-radius: 0; }
+.format-option.is-selected {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--accent) 24%, transparent),
+    color-mix(in srgb, var(--accent-2) 18%, transparent));
+}
+.format-check { color: var(--accent-strong); }
+.btn-copy { background: var(--accent-grad); color: #fff; }
+html[data-theme="light"] .btn-copy { background: var(--accent-grad); color: #fff; }
+html[data-theme="light"] .format-option.is-selected {
+  background: linear-gradient(135deg,
+    color-mix(in srgb, var(--accent) 16%, #ffffff),
+    color-mix(in srgb, var(--accent-2) 12%, #ffffff));
+}
+
+/* Interface size scales the capture toolbar only (selection
+   coordinates stay exact). */
+html[data-ui-size="compact"] .toolbar { zoom: 0.92; }
+html[data-ui-size="large"] .toolbar { zoom: 1.12; }

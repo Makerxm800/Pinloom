@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { DEFAULT_SCREENSHOT_NAME, normalizeScreenshotNameTemplate } = require('./filename');
 
 const DEFAULT_HOTKEY = 'F1';
 const DEFAULT_EXTRA_HOTKEYS = Object.freeze({
@@ -23,7 +24,14 @@ const DEFAULT_SETTINGS = Object.freeze({
   startOnLogin: false,
   restorePins: true,
   theme: 'device',
+  themeStyle: 'pinloom',
   captureDelay: 0,
+  showTrayIcon: true,
+  historyView: 'grid',
+  cornerShape: 'rounded',
+  captureFlash: true,
+  screenshotNameTemplate: DEFAULT_SCREENSHOT_NAME,
+  interfaceSize: 'normal',
   lastRegion: null
 });
 
@@ -52,11 +60,40 @@ function normalizeRegion(raw) {
   return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
 }
 
-const THEMES = Object.freeze(['device', 'light', 'dark']);
+const THEMES = Object.freeze(['dark', 'light', 'device']);
+const THEME_STYLES = Object.freeze(['pinloom', 'ocean', 'meadow', 'sunset', 'crimson', 'rose', 'graphite']);
 const CAPTURE_DELAYS = Object.freeze([0, 3, 5]);
+const HISTORY_VIEWS = Object.freeze(['grid', 'list']);
+const CORNER_SHAPES = Object.freeze(['rounded', 'soft', 'square']);
+const INTERFACE_SIZES = Object.freeze(['compact', 'normal', 'large']);
+// Corner radius in CSS pixels for each shape, shared by pins, the
+// selection frame and rectangle annotations. Rounded is the default.
+const CORNER_RADII = Object.freeze({ rounded: 16, soft: 8, square: 0 });
 
 function normalizeTheme(value) {
   return THEMES.includes(value) ? value : 'device';
+}
+
+function normalizeThemeStyle(value) {
+  return THEME_STYLES.includes(value) ? value : 'pinloom';
+}
+
+function normalizeHistoryView(value) {
+  return HISTORY_VIEWS.includes(value) ? value : 'grid';
+}
+
+function normalizeCornerShape(value) {
+  // Missing/unknown values (including every pre-2.2 settings file)
+  // migrate to rounded, the default Haidar asked for.
+  return CORNER_SHAPES.includes(value) ? value : 'rounded';
+}
+
+function cornerRadiusFor(shape) {
+  return CORNER_RADII[normalizeCornerShape(shape)];
+}
+
+function normalizeInterfaceSize(value) {
+  return INTERFACE_SIZES.includes(value) ? value : 'normal';
 }
 
 function normalizeCaptureDelay(value) {
@@ -77,7 +114,14 @@ function normalizeSettings(raw) {
     startOnLogin: input.startOnLogin === true,
     restorePins: input.restorePins !== false,
     theme: normalizeTheme(input.theme),
+    themeStyle: normalizeThemeStyle(input.themeStyle),
     captureDelay: normalizeCaptureDelay(input.captureDelay),
+    showTrayIcon: input.showTrayIcon !== false,
+    historyView: normalizeHistoryView(input.historyView),
+    cornerShape: normalizeCornerShape(input.cornerShape),
+    captureFlash: input.captureFlash !== false,
+    screenshotNameTemplate: normalizeScreenshotNameTemplate(input.screenshotNameTemplate),
+    interfaceSize: normalizeInterfaceSize(input.interfaceSize),
     lastRegion: normalizeRegion(input.lastRegion)
   };
 }
@@ -130,9 +174,19 @@ module.exports = {
   EXTRA_HOTKEY_FIELDS,
   DEFAULT_SETTINGS,
   THEMES,
+  THEME_STYLES,
   CAPTURE_DELAYS,
+  HISTORY_VIEWS,
+  CORNER_SHAPES,
+  CORNER_RADII,
+  INTERFACE_SIZES,
   normalizeTheme,
+  normalizeThemeStyle,
   normalizeCaptureDelay,
+  normalizeHistoryView,
+  normalizeCornerShape,
+  cornerRadiusFor,
+  normalizeInterfaceSize,
   isValidHotkey,
   normalizeRegion,
   normalizeSettings,
