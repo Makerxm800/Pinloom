@@ -94,9 +94,15 @@ That is the whole flow. Everything below is extra power when you want it.
 
 - No account, no telemetry, no tracking. Captures, history and pins never leave your computer.
 - The only network feature is the update check in Settings, and it only runs when you press the button.
-- **Portable mode** keeps all data in a `Pinloom-data` folder beside the app.
-- Capture history (last 100) lives locally, with search, sort, favorites, and quick re-copy, re-pin, save, reveal-in-folder or delete.
-- **Light, Dark or Device theme** — Device follows your system theme live; History is the main window; Settings opens as a popup from the gear button in the top corner.
+- **Portable mode** keeps Pinloom's data — settings, history, pins, saves, updates and app cache/session/logs — in a `Pinloom-data` folder beside the app instead of your user profile. The only exceptions are things the operating system owns: a start-on-login entry if you turn it on (on Linux that entry lives in your user config folder), a temporary single-instance lock file, and any save folder you deliberately choose outside `Pinloom-data`. A portable copy only ever updates with the Portable build, never the Setup installer.
+- Capture history (last 100) lives locally, with search, sort, favorites, Grid/List view, and quick re-copy, re-pin, save, reveal-in-folder or delete. Double-click a capture to open it.
+- **Dark, Light or Device theme, plus official styles** (Ocean, Meadow, Sunset, Crimson, Rose, Graphite) — Device follows your system theme live; a style repaints the whole app including borders, capture overlay, pins and window frame. History is the main window; Settings opens as a popup from the gear button in the top corner.
+- **Tray icon you control** — turn "Show tray icon" off in Settings and it is removed and stays removed; closing the window then quits like a normal app.
+- **Rounded corners by default** — choose Rounded, Soft or Square for pins, the selection frame and rectangle marks.
+- **Pin an image…** from a file, and an optional screenshot flash when a capture lands.
+- **Screenshot file name** — saves default to `Pinloom screenshot 2027-01-01 08-30.png`; change the text in Settings (`{date}` / `{time}` fill in automatically).
+- **Interface size** — Compact, Normal or Large for buttons, text and spacing, capture toolbar included.
+- **Info button** — everything about Pinloom in one popup, with only the latest update's changes.
 
 ## Hotkeys
 

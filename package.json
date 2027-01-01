@@ -1,8 +1,8 @@
 {
   "name": "pinloom",
   "productName": "Pinloom",
-  "version": "2.1.0",
-  "description": "Pinloom — a fast, private, open-source screenshot and screen-pin tool for Windows, macOS and Linux.",
+  "version": "2.2.0",
+  "description": "Pinloom \u2014 a fast, private, open-source screenshot and screen-pin tool for Windows, macOS and Linux.",
   "main": "src/main/main.js",
   "author": "Moustafa Haidar",
   "license": "MIT",
